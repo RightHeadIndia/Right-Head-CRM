@@ -281,6 +281,7 @@ function updateMetrics() {
   $('#totalCount').textContent = filtered.length;
   $('#activeCount').textContent = filtered.filter(item => ['Screening', 'Interview', 'Shortlisted', 'Offer'].includes(item.stage)).length;
   $('#interviewCount').textContent = filtered.filter(item => item.stage === 'Interview').length;
+  $('#interviewDoneCount').textContent = filtered.filter(item => ['Shortlisted', 'Offer', 'Joining', 'Joined'].includes(item.stage)).length;
   $('#hiredCount').textContent = filtered.filter(item => ['Joining', 'Joined'].includes(item.stage)).length;
 }
 function candidateDetailsMarkup(item) {
