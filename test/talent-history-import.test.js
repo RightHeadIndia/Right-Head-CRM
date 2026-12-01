@@ -56,6 +56,39 @@ test('imports candidate and weekly sheets with exact duplicate safety and distin
   assert.equal(archived.Workbook.Sheets.find(sheet => sheet.name === 'Fint Sol').Hidden, 1);
 });
 
+test('finds the candidate header in a Joined Offered sheet after the first 30 rows', () => {
+  const workbook = XLSX.utils.book_new();
+  const rows = Array.from({ length: 31 }, (_, index) => [`Workbook notes ${index + 1}`]);
+  rows.push(['TA Name', 'Month', 'Company', 'Profile', 'Candidate', 'Status', 'Joining date', 'Remarks']);
+  rows.push(['Priyasi', 'April 2026', 'Automat', 'Sales Head Water Meter', 'Vineet Saini', 'Vikas in Discussion', '25 May 2026', 'Offered Accepted']);
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), 'Joined Offered');
+
+  const db = { candidates: [], taHistoricalImports: [] };
+  const report = importWorkbook(db, XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), ['Joined Offered'], 'joined.xlsx');
+
+  assert.equal(db.candidates[0].name, 'Vineet Saini');
+  assert.equal(db.candidates[0].source, 'Joined Offered');
+  assert.equal(report.candidatesCreated, 1);
+});
+
+test('imports headerless Joined Offered rows in the standard eight-column order', () => {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['Priyasi', 'April 2026', 'Automat', 'Sales Head Water Meter', 'Vineet Saini', 'Vikas in Discussion', '25 May 2026', 'Offered Accepted 23 Fixed and 3 Lakh Variable']
+  ]), 'Joined Offered');
+
+  const db = { candidates: [], taHistoricalImports: [] };
+  const report = importWorkbook(db, XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), ['Joined Offered'], 'pasted-joined.xlsx');
+  const [candidate] = db.candidates;
+
+  assert.equal(candidate.name, 'Vineet Saini');
+  assert.equal(candidate.recruiter, 'Priyasi');
+  assert.equal(candidate.company, 'Automat');
+  assert.equal(candidate.doj, '2026-05-25');
+  assert.equal(candidate.remarks, 'Offered Accepted 23 Fixed and 3 Lakh Variable');
+  assert.equal(report.candidatesCreated, 1);
+});
+
 test('reimporting an already imported workbook checks its rows without duplicating archive or candidate rows', () => {
   const buffer = fixtureWorkbook(), db = { candidates: [], taHistoricalImports: [] }, names = extractWorkbook(buffer).detected.map(sheet => sheet.name);
   importWorkbook(db, buffer, names, 'fixture.xlsx');

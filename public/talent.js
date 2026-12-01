@@ -1255,7 +1255,7 @@ function worksheetHeader(grid, kind) {
     ? [['ta name', 'recruiter'], ['candidate']]
     : kind === 'Candidate sourcing' ? [['candidate name', 'candidate'], ['skill', 'profile']] : [];
   let best = -1, score = 0;
-  grid.slice(0, 30).forEach((row, index) => {
+  grid.forEach((row, index) => {
     const values = row.map(normalizeHeader), found = aliases.reduce((n, group) => n + Number(values.some(value => group.includes(value))), 0);
     if (found > score) { best = index; score = found; }
   });
@@ -1386,8 +1386,12 @@ function renderImportSheetPreview() {
   let mapping = 'Detected layout: ' + worksheetTypeLabel(sheet.kind, sheet.name);
   if (sheet.kind === 'CV sharing') mapping += ' · date bands plus recruiter, share status/time, company, profile, candidate, designation, locations, experience, current company, CTC, notice period, remarks, phone and email';
   else if (sheet.kind === 'Interview tracker') mapping += ' · Candidate, recruiter, interview date, company, profile, mode, time, candidate status, client status, contact details and remarks mapped by heading';
-  else if (sheet.kind === 'Shortlisted / offered') mapping += ` — header row ${headerIndex + 1}; TA name, month, company, profile, candidate, status, final call, joining date and remarks mapped by heading`;
-  else if (sheet.kind === 'Candidate sourcing') mapping += ` ? header row ${headerIndex + 1}; date, skill, candidate name, mobile, email and status/feedback mapped by heading`;
+  else if (sheet.kind === 'Shortlisted / offered') mapping += headerIndex >= 0
+    ? ` — header row ${headerIndex + 1}; TA name, month, company, profile, candidate, status, final call, joining date and remarks mapped by heading`
+    : ' — no header detected; standard column order will be used';
+  else if (sheet.kind === 'Candidate sourcing') mapping += headerIndex >= 0
+    ? ` ? header row ${headerIndex + 1}; date, skill, candidate name, mobile, email and status/feedback mapped by heading`
+    : ' ? no header detected; standard column order will be used';
   else if (sheet.kind === 'Weekly summary') mapping += ' ? original cells, merged ranges, row order and blank rows retained';
   $('#importSheetDetails').textContent = `${mapping}. ${sheet.merges} merged ranges preserved.`;
   const cols = Math.max(1, Math.min(14, ...[14, ...nonempty.slice(0, 8).map(item => item.row.length)]));
@@ -1409,7 +1413,7 @@ async function loadImportFile(file) {
   importSheets = importWorkbook.SheetNames.map(name => {
     const sheet = importWorkbook.Sheets[name], grid = sheetGrid(sheet), kind = worksheetType(name), hidden = Boolean(importWorkbook.Workbook?.Sheets?.find(item => item.name === name)?.Hidden);
     const headerIndex = worksheetHeader(grid, kind);
-    return { name, grid, kind, hidden, headerIndex: headerIndex < 0 ? 0 : headerIndex, merges: sheet['!merges']?.length || 0, populatedRows: grid.filter(row => row.some(value => String(value ?? '').trim())).length, selected: !importContextKind || kind === importContextKind };
+    return { name, grid, kind, hidden, headerIndex, merges: sheet['!merges']?.length || 0, populatedRows: grid.filter(row => row.some(value => String(value ?? '').trim())).length, selected: !importContextKind || kind === importContextKind };
   });
   activeImportSheet = (importSheets.find(sheet => sheet.selected) || importSheets[0])?.name || '';
   $('#importWorkbookSummary').textContent = `${importSheets.length} worksheets detected, including hidden sheets. Select any combination to import.`;
@@ -1437,7 +1441,7 @@ function preparePastedTracker() {
   if (base64.length > 28_000_000) { $('#importError').textContent = 'This pasted sheet is over the 20 MB import limit. Paste fewer rows at a time.'; return; }
   importWorkbook = workbook; importFile = { name: `pasted-${name.replace(/\s+/g, '-').toLowerCase()}.xlsx` }; importFileBase64 = base64;
   const kind = worksheetType(name), headerIndex = worksheetHeader(grid, kind);
-  importSheets = [{ name, grid, kind, hidden: false, headerIndex: headerIndex < 0 ? 0 : headerIndex, merges: 0, populatedRows: grid.filter(row => row.some(value => String(value ?? '').trim())).length, selected: true }];
+  importSheets = [{ name, grid, kind, hidden: false, headerIndex, merges: 0, populatedRows: grid.filter(row => row.some(value => String(value ?? '').trim())).length, selected: true }];
   activeImportSheet = name;
   $('#importWorkbookSummary').textContent = `1 pasted worksheet ready to import (${importSheets[0].populatedRows} populated rows).`;
   $('#importWorksheets').hidden = false;
