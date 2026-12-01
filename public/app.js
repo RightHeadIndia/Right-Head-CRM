@@ -17,7 +17,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': 
 const STAGES = { new: 'New', contacted: 'Contacted', replied: 'Replied (Blue)', onboarded: 'Onboarded (Green)', rejected: 'Said No (Red)' };
 const CALLS = { not_called: 'Not called', connected: 'Connected', no_answer: 'No answer', busy: 'Busy', callback: 'Call back' };
 const COMMUNICATION = { not_contacted: 'Not contacted', contacted: 'Contacted', replied: 'Replied', opted_out: 'Opted out' };
-const hasActiveFollowUp = c => c.followUp && c.stage !== 'onboarded' && c.stage !== 'rejected' && !(c.emailShared && c.credentialsShared);
+const awaitingFinalReminderOutcome = c => Boolean(c.finalReminderAt) && c.stage !== 'replied' && c.stage !== 'onboarded' && c.stage !== 'rejected' && c.communicationStatus !== 'replied';
+const hasActiveFollowUp = c => c.followUp && !awaitingFinalReminderOutcome(c) && c.stage !== 'onboarded' && c.stage !== 'rejected' && !(c.emailShared && c.credentialsShared);
 const badge = s => { const stage = Object.hasOwn(STAGES, s) ? s : 'new'; return `<span class="badge b-${stage}">${STAGES[stage].split(' ')[0] === 'Said' ? 'Said No' : STAGES[stage].split(' ')[0]}</span>`; };
 const CLIENT_ACTION_ICONS = {
   open: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>',
@@ -649,7 +650,7 @@ const clientEmailAddresses = c => {
     });
 };
 const mailAddressKey = (id, email) => `${id}\n${email.toLowerCase()}`;
-const canMailClient = c => clientEmailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && c.communicationStatus !== 'opted_out';
+const canMailClient = c => clientEmailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && c.communicationStatus !== 'opted_out' && !awaitingFinalReminderOutcome(c);
 
 async function renderMail() {
   const camps = await api('/campaigns');
@@ -703,9 +704,9 @@ async function renderMail() {
       <div class="actions"><button id="m_save_template" class="btn" onclick="saveAsTemplate()">Save as template</button><button id="mailSendBtn" class="btn primary" onclick="sendMail()">Send campaign</button></div>
     </div>
     <div class="panel"><h3>Campaign history</h3>
-      ${camps.map(m => `<div class="item"><b>${esc(m.subject)}</b><small>${fmt(m.at)} · audience: ${esc(m.audience)} · ${m.type === 'sequence' ? `${m.sent || 0} email(s), ${m.total} leads · ${m.recipients?.filter(r => r.status === 'awaiting_outcome').length || 0} awaiting final response · ` : `${m.sent}/${m.total} sent · `}${m.simulated ? 'simulation mode · ' : ''}Status: ${esc(m.status)}${m.nextRunAt ? ` · next run ${fmt(m.nextRunAt)}` : ''}${m.failed ? ` · ${m.failed} failed` : ''}${m.skipped ? ` · ${m.skipped} skipped` : ''}${m.recipients?.filter(r => r.status === 'review').length ? ` · ${m.recipients.filter(r => r.status === 'review').length} uncertain delivery(ies)` : ''}</small>
+      ${camps.map(m => `<div class="item"><b>${esc(m.subject)}</b><small>${fmt(m.at)} · audience: ${esc(m.audience)} · ${m.type === 'sequence' ? `${m.sent || 0} email(s), ${m.total} leads · ${m.recipients?.filter(r => r.status === 'awaiting_outcome').length || 0} awaiting final response · ` : `${m.sent}/${m.total} sent · `}${m.simulated ? 'simulation mode · ' : ''}Status: ${esc(m.status)}${m.nextRunAt ? ` · next run ${fmt(m.nextRunAt)}` : ''}${m.failed ? ` · ${m.failed} failed` : ''}${m.errors?.filter(error => String(error).includes('Address problem:')).length ? ` · <b style="color:#dc2626">${m.errors.filter(error => String(error).includes('Address problem:')).length} address problem(s)</b>` : ''}${m.skipped ? ` · ${m.skipped} skipped` : ''}${m.recipients?.filter(r => r.status === 'review').length ? ` · ${m.recipients.filter(r => r.status === 'review').length} uncertain delivery(ies)` : ''}</small>
         ${m.type === 'sequence' ? `<div class="actions"><button class="btn small" onclick="sequenceAction('${m.id}','${m.status === 'active' ? 'pause' : m.status === 'paused' ? (m.startedAt ? 'resume' : 'start') : ''}')" ${['active','paused'].includes(m.status) ? '' : 'disabled'}>${m.status === 'active' ? 'Pause' : m.status === 'paused' ? (m.startedAt ? 'Resume' : 'Start') : 'Start'}</button><button class="btn small" onclick="editSequence('${m.id}')" ${['paused','stopped'].includes(m.status) ? '' : 'disabled'}>Edit</button><button class="btn small danger" onclick="sequenceAction('${m.id}','stop')" ${['active','paused'].includes(m.status) ? '' : 'disabled'}>Stop</button></div>` : ''}
-        ${m.errors && m.errors.length ? `<details><summary>${m.errors.length} send error(s)</summary>${m.errors.map(e => `<div class="empty">${esc(e)}</div>`).join('')}</details>` : ''}</div>`).join('') || '<div class="empty">No campaigns yet.</div>'}
+        ${m.errors && m.errors.length ? `<details><summary>${m.errors.filter(error => String(error).includes('Address problem:')).length ? `${m.errors.filter(error => String(error).includes('Address problem:')).length} address problem(s) · ` : ''}${m.errors.length} send error(s)</summary>${m.errors.map(e => `<div class="empty"${String(e).includes('Address problem:') ? ' style="border-left:3px solid #dc2626;padding-left:10px;color:#b91c1c"' : ''}>${esc(e)}</div>`).join('')}</details>` : ''}</div>`).join('') || '<div class="empty">No campaigns yet.</div>'}
     </div>
   </div>`;
   changeMailAudience();
@@ -742,7 +743,9 @@ function changeMailAudience() {
   const selection = $('#m_selection');
   if (selection) selection.style.display = audience === 'selected' ? '' : 'none';
   const numberedOption = $('#m_numbered_followup_option');
-  if (numberedOption) numberedOption.style.display = '';
+  const numberedSupported = ['selected', 'due_followups'].includes(audience);
+  if (numberedOption) numberedOption.style.display = numberedSupported ? '' : 'none';
+  if (!numberedSupported && $('#m_numbered_followups')?.checked) $('#m_numbered_followups').checked = false;
   const numberedEditor = $('#m_numbered_followup_editor');
   if (numberedEditor && !$('#m_numbered_followups')?.checked) numberedEditor.style.display = 'none';
   if ($('#m_numbered_followups')?.checked) renderNumberedFollowupEditors();
@@ -763,6 +766,11 @@ function updateMailComposerVisibility() {
 }
 function toggleNumberedFollowups() {
   const enabled = $('#m_numbered_followups')?.checked;
+  if (enabled && !['selected', 'due_followups'].includes($('#m_aud')?.value)) {
+    $('#m_numbered_followups').checked = false;
+    updateMailComposerVisibility();
+    return toast('Numbered reminders are available for selected clients or due follow-ups.');
+  }
   if (enabled && $('#m_sequence')?.checked) {
     $('#m_sequence').checked = false;
     $('#sequenceEditor').innerHTML = '';
@@ -912,6 +920,10 @@ function toggleSequenceEditor() {
     box.innerHTML = '';
     updateMailComposerVisibility();
     return;
+  }
+  if ($('#m_numbered_followups')?.checked) {
+    $('#m_numbered_followups').checked = false;
+    $('#m_numbered_followup_editor').style.display = 'none';
   }
   updateMailComposerVisibility();
   const subject = $('#m_sub').value.trim() || 'Following up, {{name}}';

@@ -142,10 +142,11 @@ h1 { margin-top: 12px; font-size: 35px; line-height: 1.2; }
 .recruiter-add-row { display: flex; align-items: end; gap: 10px; margin-bottom: 12px; }
 .recruiter-add-row label { display: grid; gap: 5px; width: min(360px, 100%); color: var(--muted); font-size: 12px; }
 .recruiter-add-row input { min-height: 38px; padding: 8px 10px; border: 1px solid var(--brand-border); border-radius: 6px; background: var(--surface); color: var(--ink); }
-.recruiter-directory-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 8px; }
-.recruiter-directory-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid var(--brand-border); border-radius: 6px; background: var(--surface); }
-.recruiter-directory-row span { flex: 1; overflow-wrap: anywhere; }
-.recruiter-directory-row button { padding: 6px 9px; }
+.recruiter-directory-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 8px; }
+.recruiter-directory-row { display: grid; grid-template-columns: repeat(3, max-content); align-items: center; justify-content: start; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--brand-border); border-radius: 6px; background: var(--surface); }
+.recruiter-directory-row span { grid-column: 1 / -1; min-width: 0; overflow-wrap: break-word; word-break: normal; }
+.recruiter-directory-row span small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+.recruiter-directory-row button { padding: 6px 9px; white-space: nowrap; }
 .recruiter-week { margin: 0 0 16px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
 .recruiter-week-heading { display: flex; align-items: center; justify-content: space-between; padding: 12px 15px; background: var(--surface-muted); }
 .recruiter-week-heading h3 { margin: 0; font-size: 13px; }

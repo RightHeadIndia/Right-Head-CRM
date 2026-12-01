@@ -8,6 +8,7 @@ function debounce(callback, delay = 180) {
 let candidates = [];
 let cvShares = [];
 let recruiterDirectory = [];
+let talentSession = null;
 const selectedCandidateIds = new Set();
 const selectedCvShareIds = new Set();
 const selectedImportArchiveIds = new Set();
@@ -71,7 +72,7 @@ function renderRecruiterOptions() {
   }
   const directoryHTML = sorted.map(name => {
     const person = recruiterDirectory.find(item => item.name.toLocaleLowerCase() === name.toLocaleLowerCase());
-    return `<div class="recruiter-directory-row"><span>${escapeHTML(name)}</span><button class="secondary-button" type="button" data-rename-recruiter="${escapeHTML(person?.id || '')}" data-recruiter-name="${escapeHTML(name)}">Rename</button><button class="action-button delete" type="button" data-delete-recruiter="${escapeHTML(person?.id || '')}" data-recruiter-name="${escapeHTML(name)}">Delete</button></div>`;
+    return `<div class="recruiter-directory-row"><span>${escapeHTML(name)}<small>${person?.email ? escapeHTML(person.email) : 'No login set'}</small></span>${person?.id ? `<button class="secondary-button" type="button" data-set-recruiter-login="${escapeHTML(person.id)}" data-recruiter-name="${escapeHTML(name)}" data-recruiter-email="${escapeHTML(person.email || '')}">${person.email ? 'Reset login' : 'Set login'}</button>` : ''}<button class="secondary-button" type="button" data-rename-recruiter="${escapeHTML(person?.id || '')}" data-recruiter-name="${escapeHTML(name)}">Rename</button><button class="action-button delete" type="button" data-delete-recruiter="${escapeHTML(person?.id || '')}" data-recruiter-name="${escapeHTML(name)}">Delete</button></div>`;
   }).join('') || '<p class="muted">No recruiters yet.</p>';
   ['#recruiterDirectory', '#analyticsRecruiterDirectory'].forEach(selector => { const directory = $(selector); if (directory) directory.innerHTML = directoryHTML; });
 }
@@ -376,6 +377,7 @@ function openDialog(candidate) {
     }
   } else {
     form.elements.stage.value = 'Screening';
+    if (talentSession?.role === 'recruiter') form.elements.recruiter.value = talentSession.recruiter?.name || '';
   }
   $('#candidateDialog').showModal();
   form.elements.name.focus();
@@ -390,7 +392,7 @@ async function submitCandidate(event) {
   setBusy(true);
   $('#formError').textContent = '';
   try {
-    values.recruiter = await saveRecruiterName(values.recruiter);
+    values.recruiter = talentSession?.role === 'recruiter' ? talentSession.recruiter?.name || '' : await saveRecruiterName(values.recruiter);
     const existing = candidates.find(candidate => candidate.id === id);
     if (existing?.interviews?.length) {
       const interviewFields = { interviewDate: 'date', interviewMode: 'mode', interviewTime: 'time', interviewStatus: 'candidateStatus', clientStatus: 'clientStatus', contactDetails: 'contactDetails' };
@@ -837,6 +839,10 @@ function renderRecruiterAnalytics() {
     const identity = recruiterIdentity(candidate, 'name');
     if (candidate.sharedDate && dateFilterMatch(candidate.sharedDate)) ensure(candidate.recruiter)?.profiles.add(identity);
     const events = stageEvents(candidate);
+    const explicitOffer = Boolean(candidate.offeredDate) || (candidate.interviews || []).some(interview => {
+      const outcome = [interview.candidateStatus, interview.clientStatus, interview.finalCall].map(value => String(value || '').trim()).join(' ').toLocaleLowerCase();
+      return !/reject|declin|not selected|not offered|withdrawn/.test(outcome) && /offer|offered|selected/.test(outcome);
+    });
     for (const event of events) {
       if (!dateFilterMatch(event.at || event.date)) continue;
       const row = ensure(event.recruiter || candidate.recruiter); if (!row) continue;
@@ -845,7 +851,7 @@ function renderRecruiterAnalytics() {
       const currentStage = String(candidate.stage || '').trim();
       if (event.stage === 'Shortlisted' && currentStage === 'Shortlisted') row.shortlisted.add(candidate.id);
       if (['Offer', 'Joining', 'Joined'].includes(event.stage)
-          && ['Offer', 'Joining', 'Joined'].includes(currentStage)) row.selected.add(candidate.id);
+          && (['Offer', 'Joining', 'Joined'].includes(currentStage) || (event.stage === 'Offer' && explicitOffer && !['Rejected', 'Blacklisted', 'Withdrawn'].includes(currentStage)))) row.selected.add(candidate.id);
       if (event.stage === 'Rejected' && currentStage === 'Rejected') row.rejected.add(candidate.id);
     }
     const legacyInterview = candidate.interviewDate || candidate.interviewMode || candidate.interviewStatus || candidate.company || candidate.role
@@ -908,7 +914,10 @@ function renderTrackers() {
   $('#offerRows').innerHTML = offerCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td>${td(c.recruiter)}${td(c.month || c.doj?.slice(0, 7) || c.createdAt?.slice(0, 7))}${td(c.company)}${td(c.role)}${td(c.name)}<td>${stageSelect(c)}</td>${td(c.finalCall)}${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
   $('#offerEmpty').hidden = offerCandidates.length > 0;
   const joinedQuery = trackerSearch('joined');
-  const joinedCandidates = candidates.filter(c => ['Offer', 'Joining', 'Joined'].includes(c.stage) && dateFilterMatch(offerDate(c)) && candidateMatchesRecruiter(c) && candidateMatch(c, joinedQuery));
+  const joinedCandidates = [...new Map(candidates.filter(c => (
+    ['Offer', 'Joining', 'Joined'].includes(c.stage) ||
+    (c.imported && ['Joined Offered', 'Shortlisted Offered'].includes(c.source) && !['Rejected', 'Blacklisted', 'Withdrawn'].includes(c.stage))
+  ) && dateFilterMatch(offerDate(c)) && candidateMatchesRecruiter(c) && candidateMatch(c, joinedQuery)).map(c => [c.id, c])).values()];
   joinedCandidates.sort((a, b) => compareDates(offerDate(a), offerDate(b)));
   $('#joinedRows').innerHTML = joinedCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td>${td(c.recruiter)}${td(c.month || c.doj?.slice(0, 7) || c.createdAt?.slice(0, 7))}${td(c.company)}${td(c.role)}${td(c.name)}<td>${stageSelect(c)}</td>${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
   $('#joinedEmpty').hidden = joinedCandidates.length > 0;
@@ -1092,7 +1101,7 @@ function openCvShareDialog(share) {
   $('#cvShareDialogTitle').textContent = share ? 'Edit CV share' : 'Add CV share';
   $('#saveCvShare').textContent = share ? 'Save changes' : 'Save CV share';
   if (share) for (const field of ['sharedAt', 'recruiter', 'shareStatus', 'company', 'role', 'candidateName', 'designation', 'location', 'workLocation', 'experience', 'currentCompany', 'currentCtc', 'expectedCtc', 'noticePeriod', 'remarks', 'phone', 'email']) form.elements[field].value = share[field] || '';
-  else form.elements.sharedAt.value = localDateKey(new Date());
+  else { form.elements.sharedAt.value = localDateKey(new Date()); if (talentSession?.role === 'recruiter') form.elements.recruiter.value = talentSession.recruiter?.name || ''; }
   $('#cvShareDialog').showModal();
   form.elements.candidateName.focus();
 }
@@ -1102,7 +1111,7 @@ async function submitCvShare(event) {
   delete values.id;
   const button = $('#saveCvShare'); button.disabled = true;
   try {
-    values.recruiter = await saveRecruiterName(values.recruiter);
+    values.recruiter = talentSession?.role === 'recruiter' ? talentSession.recruiter?.name || '' : await saveRecruiterName(values.recruiter);
     await api(id ? `/ta-cv-shares/${encodeURIComponent(id)}` : '/ta-cv-shares', id ? 'PUT' : 'POST', values);
     $('#cvShareDialog').close(); await loadCvShares();
     $('#workspaceMessage').textContent = id ? 'CV share updated.' : 'CV share saved.'; $('#workspaceMessage').hidden = false;
@@ -1221,7 +1230,7 @@ async function importPastedCvShares(event) {
   } catch (error) { errorBox.textContent = error.message; }
   finally { button.disabled = false; button.textContent = 'Import pasted rows'; }
 }
-let importWorkbook = null, importFile = null, importFileBase64 = '', importSheets = [], activeImportSheet = '';
+let importWorkbook = null, importFile = null, importFileBase64 = '', importSheets = [], activeImportSheet = '', importContextKind = '', importContextLabel = '';
 const normalizeHeader = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 function worksheetType(name) {
   const value = normalizeHeader(name);
@@ -1231,6 +1240,13 @@ function worksheetType(name) {
   if (value.includes('weekly')) return 'Weekly summary';
   if (value.includes('fint') || value.includes('sol')) return 'Candidate sourcing';
   return 'Historical worksheet';
+}
+function worksheetTypeLabel(kind, sheetName = '') {
+  if (kind === 'Shortlisted / offered') {
+    if (importContextLabel) return importContextLabel;
+    return normalizeHeader(sheetName).includes('join') ? 'Joined / Offered' : 'Shortlisted';
+  }
+  return kind;
 }
 function worksheetHeader(grid, kind) {
   const aliases = kind === 'Interview tracker'
@@ -1332,7 +1348,7 @@ function previewCvSharedRows(grid) {
   return { rows, error: '' };
 }
 function renderImportSheetList() {
-  $('#importSheetChoices').innerHTML = importSheets.map(sheet => `<label class="import-sheet-choice"><input type="checkbox" data-import-worksheet="${escapeHTML(sheet.name)}" ${sheet.selected ? 'checked' : ''}><span>${escapeHTML(sheet.name)}${sheet.hidden ? ' ? hidden' : ''}</span><small>${escapeHTML(sheet.kind)} ? ${sheet.populatedRows} rows</small></label>`).join('');
+  $('#importSheetChoices').innerHTML = importSheets.map(sheet => `<label class="import-sheet-choice"><input type="checkbox" data-import-worksheet="${escapeHTML(sheet.name)}" ${sheet.selected ? 'checked' : ''}><span>${escapeHTML(sheet.name)}${sheet.hidden ? ' (hidden)' : ''}</span><small>${escapeHTML(worksheetTypeLabel(sheet.kind, sheet.name))} — ${sheet.populatedRows} rows</small></label>`).join('');
   $('#importSheet').innerHTML = importSheets.map(sheet => `<option value="${escapeHTML(sheet.name)}" ${sheet.name === activeImportSheet ? 'selected' : ''}>${escapeHTML(sheet.name)}${sheet.hidden ? ' (hidden)' : ''}</option>`).join('');
   $('#confirmImport').disabled = !importSheets.some(sheet => sheet.selected);
   $('#confirmImportOne').disabled = !activeImportSheet;
@@ -1367,10 +1383,10 @@ function renderImportSheetPreview() {
     $('#importPreviewRows').innerHTML = parsed.rows.slice(0, 18).map((row, index) => `<tr><td>${headerIndex + index + 2}</td>${fields.map(field => `<td>${escapeHTML(row[field])}</td>`).join('')}</tr>`).join('');
     return;
   }
-  let mapping = 'Detected layout: ' + sheet.kind;
+  let mapping = 'Detected layout: ' + worksheetTypeLabel(sheet.kind, sheet.name);
   if (sheet.kind === 'CV sharing') mapping += ' · date bands plus recruiter, share status/time, company, profile, candidate, designation, locations, experience, current company, CTC, notice period, remarks, phone and email';
   else if (sheet.kind === 'Interview tracker') mapping += ' · Candidate, recruiter, interview date, company, profile, mode, time, candidate status, client status, contact details and remarks mapped by heading';
-  else if (sheet.kind === 'Shortlisted / offered') mapping += ` ? header row ${headerIndex + 1}; TA name, month, company, profile, candidate, status, final call, joining date and remarks mapped by heading`;
+  else if (sheet.kind === 'Shortlisted / offered') mapping += ` — header row ${headerIndex + 1}; TA name, month, company, profile, candidate, status, final call, joining date and remarks mapped by heading`;
   else if (sheet.kind === 'Candidate sourcing') mapping += ` ? header row ${headerIndex + 1}; date, skill, candidate name, mobile, email and status/feedback mapped by heading`;
   else if (sheet.kind === 'Weekly summary') mapping += ' ? original cells, merged ranges, row order and blank rows retained';
   $('#importSheetDetails').textContent = `${mapping}. ${sheet.merges} merged ranges preserved.`;
@@ -1393,9 +1409,9 @@ async function loadImportFile(file) {
   importSheets = importWorkbook.SheetNames.map(name => {
     const sheet = importWorkbook.Sheets[name], grid = sheetGrid(sheet), kind = worksheetType(name), hidden = Boolean(importWorkbook.Workbook?.Sheets?.find(item => item.name === name)?.Hidden);
     const headerIndex = worksheetHeader(grid, kind);
-    return { name, grid, kind, hidden, headerIndex: headerIndex < 0 ? 0 : headerIndex, merges: sheet['!merges']?.length || 0, populatedRows: grid.filter(row => row.some(value => String(value ?? '').trim())).length, selected: true };
+    return { name, grid, kind, hidden, headerIndex: headerIndex < 0 ? 0 : headerIndex, merges: sheet['!merges']?.length || 0, populatedRows: grid.filter(row => row.some(value => String(value ?? '').trim())).length, selected: !importContextKind || kind === importContextKind };
   });
-  activeImportSheet = importSheets[0]?.name || '';
+  activeImportSheet = (importSheets.find(sheet => sheet.selected) || importSheets[0])?.name || '';
   $('#importWorkbookSummary').textContent = `${importSheets.length} worksheets detected, including hidden sheets. Select any combination to import.`;
   $('#importWorksheets').hidden = false;
   renderImportSheetList();
@@ -1472,7 +1488,25 @@ async function loadImportReports() {
     $("#selectAllImportArchives").indeterminate = selectedVisible > 0 && selectedVisible < visibleIds.length;
   } catch { /* Reports are optional until an import has been saved. */ }
 }
-$('#importTracker').addEventListener('click', () => { $('#trackerImportForm').reset(); $('#trackerImportFile').value = ''; $('#importError').textContent = ''; $('#importWorksheets').hidden = true; importWorkbook = null; importFile = null; importFileBase64 = ''; importSheets = []; activeImportSheet = ''; $('#confirmImport').disabled = true; $('#confirmImportOne').disabled = true; $('#trackerImportDialog').showModal(); });
+function openHistoricalImport(contextKind = '', pasteType = '', displayLabel = '') {
+  importContextKind = contextKind;
+  importContextLabel = displayLabel;
+  $('#trackerImportForm').reset(); $('#trackerImportFile').value = ''; $('#importError').textContent = ''; $('#importWorksheets').hidden = true; importWorkbook = null; importFile = null; importFileBase64 = ''; importSheets = []; activeImportSheet = '';
+  if (pasteType) $('#trackerPasteType').value = pasteType;
+  $('#confirmImport').disabled = true; $('#confirmImportOne').disabled = true; $('#trackerImportDialog').showModal();
+}
+$('#importTracker').addEventListener('click', () => openHistoricalImport());
+const trackerImportContexts = {
+  interviews: ['Interview tracker', 'Interview Tracker', 'Interview Tracker'],
+  shortlisted: ['Shortlisted / offered', 'Shortlisted Offered', 'Shortlisted'],
+  joined: ['Shortlisted / offered', 'Joined Offered', 'Joined / Offered'],
+  weekly: ['Weekly summary', 'Weekly Tracker', 'Weekly Summary'],
+  cvshares: ['CV sharing', 'CV Shared', 'CV Shared']
+};
+document.querySelectorAll('[data-tracker-import]').forEach(button => button.addEventListener('click', () => {
+  const [kind, pasteType, displayLabel] = trackerImportContexts[button.dataset.trackerImport] || ['', '', ''];
+  openHistoricalImport(kind, pasteType, displayLabel);
+}));
 $('#trackerImportFile').addEventListener('change', async event => { const file = event.target.files?.[0]; if (!file) return; try { await loadImportFile(file); } catch (error) { $('#importError').textContent = error.message; } });
 $('#preparePastedTracker').addEventListener('click', preparePastedTracker);
 $('#importSheet').addEventListener('change', () => { activeImportSheet = $('#importSheet').value; renderImportSheetPreview(); $('#confirmImportOne').disabled = !activeImportSheet; });
@@ -1558,6 +1592,15 @@ $('#weeklyRows').addEventListener('input', event => {
 document.querySelectorAll('[data-close-import]').forEach(button => button.addEventListener('click', () => $('#trackerImportDialog').close()));
 $('#weeklyRows').addEventListener('click', async event => { const saveButton = event.target.closest('[data-save-weekly-recruiter]'); if (saveButton) { await saveWeekly(saveButton.dataset.saveWeeklyRecruiter); return; } });
 const manageRecruiterDirectoryClick = async event => {
+  const accountButton = event.target.closest('[data-set-recruiter-login]');
+  if (accountButton) {
+    $('#recruiterAccountId').value = accountButton.dataset.setRecruiterLogin;
+    $('#recruiterAccountTitle').textContent = accountButton.dataset.recruiterEmail ? 'Reset recruiter login' : 'Set recruiter login';
+    $('#recruiterAccountEmail').value = accountButton.dataset.recruiterEmail || '';
+    $('#recruiterAccountPassword').value = ''; $('#recruiterAccountError').textContent = '';
+    $('#recruiterAccountDialog').showModal();
+    return;
+  }
   const rename = event.target.closest('[data-rename-recruiter]'), remove = event.target.closest('[data-delete-recruiter]');
   try {
     if (rename) { const nextName = prompt('New recruiter name', rename.dataset.recruiterName); if (!nextName?.trim() || !rename.dataset.renameRecruiter) return; await api(`/ta-recruiters/${encodeURIComponent(rename.dataset.renameRecruiter)}`, 'PATCH', { name: nextName }); }
@@ -1568,8 +1611,47 @@ const manageRecruiterDirectoryClick = async event => {
 };
 $('#recruiterDirectory')?.addEventListener('click', manageRecruiterDirectoryClick);
 $('#analyticsRecruiterDirectory')?.addEventListener('click', manageRecruiterDirectoryClick);
+document.querySelectorAll('[data-close-recruiter-account]').forEach(button => button.addEventListener('click', () => $('#recruiterAccountDialog').close()));
+$('#recruiterAccountForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('#saveRecruiterAccount'); button.disabled = true;
+  try {
+    await api(`/ta-recruiters/${encodeURIComponent($('#recruiterAccountId').value)}/account`, 'PUT', { email: $('#recruiterAccountEmail').value, password: $('#recruiterAccountPassword').value });
+    $('#recruiterAccountDialog').close(); await loadRecruiterAnalyticsData();
+    $('#workspaceMessage').textContent = 'Recruiter login saved. Share the temporary password securely.'; $('#workspaceMessage').hidden = false;
+  } catch (error) { $('#recruiterAccountError').textContent = error.message; }
+  finally { button.disabled = false; }
+});
+function applyTalentRole() {
+  if (talentSession?.role !== 'recruiter') return;
+  document.body.classList.add('recruiter-account');
+  document.querySelector('.page-heading p').textContent = `Signed in as ${talentSession.recruiter?.name || 'recruiter'} — this workspace shows your assigned records.`;
+  $('#importTracker').hidden = true;
+  document.querySelector('[data-tab="recruiters"]').hidden = true;
+  document.querySelector('[data-tab="importhistory"]').hidden = true;
+  document.querySelector('.recruiter-filter').hidden = true;
+  document.querySelectorAll('.recruiter-management').forEach(section => { section.hidden = true; });
+  $('#recruiterFilter').disabled = true;
+  const candidateRecruiter = $('#candidateForm').elements.recruiter;
+  candidateRecruiter.value = talentSession.recruiter?.name || ''; candidateRecruiter.readOnly = true;
+  const shareRecruiter = $('#cvShareForm').elements.recruiter;
+  shareRecruiter.value = talentSession.recruiter?.name || ''; shareRecruiter.readOnly = true;
+  $('#importedShareBulkActions').hidden = true;
+  if (['recruiters', 'importhistory'].includes(readTalentViewState().tab)) activateTrackerTab('pipeline');
+}
+$('#recruiterAccountDialog').addEventListener('close', () => { $('#recruiterAccountForm').reset(); $('#recruiterAccountError').textContent = ''; });
 populateStageOptions();
-loadRecruiterAnalyticsData(true);
+(async () => {
+  try { talentSession = await api('/auth/session'); }
+  catch (_) { talentSession = null; }
+  applyTalentRole();
+  await loadRecruiterAnalyticsData(true);
+  if (talentSession?.role === 'recruiter') {
+    const filter = $('#recruiterFilter');
+    filter.value = talentSession.recruiter?.name || '';
+    render(); renderWeekly(); renderRecruiterAnalytics();
+  }
+})();
 function autoRefreshTalentWorkspace(force = false) {
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]') || weeklyEntriesDirty || Date.now() - lastTalentUserInteractionAt < 8000) return;
   if (force || Date.now() - lastTalentRefreshAt >= 15000) loadRecruiterAnalyticsData();
