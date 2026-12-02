@@ -25,6 +25,9 @@ let weeklyEntriesDirty = false;
 let hasLoadedTalentWorkspace = false;
 const TALENT_VIEW_STATE_KEY = 'right-head-talent-view-state';
 const TRACKER_TABS = ['pipeline', 'interviews', 'offers', 'joined', 'weekly', 'cvshares', 'recruiters', 'importhistory'];
+const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted for TI', 'Interview scheduled', 'Interview completed', 'Selected', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn'];
+const CV_SHARE_STAGE_REPORT_OPTIONS = ['Not set', ...CV_SHARE_STAGE_OPTIONS];
+const cvShareStage = share => CV_SHARE_STAGE_OPTIONS.includes(share.cvStage) ? share.cvStage : 'Not set';
 function readTalentViewState() {
   try { return JSON.parse(localStorage.getItem(TALENT_VIEW_STATE_KEY) || '{}'); }
   catch { return {}; }
@@ -96,6 +99,7 @@ async function fetchTalentWorkspaceData(showLoading = false) {
     weeklyReports = Array.isArray(nextWeekly) ? nextWeekly : [];
     recruiterDirectory = Array.isArray(nextRecruiters) ? nextRecruiters : [];
     populateYearFilters();
+    if (!hasLoadedTalentWorkspace) syncRecruiterWeekToDateFilters();
     renderRecruiterOptions();
     render();
     renderWeekly();
@@ -249,6 +253,26 @@ function dateFilterMatch(value) {
   if (!month && !date && !year) return true;
   if (!key) return false;
   return (!month || key.slice(5, 7) === month) && (!date || key === date) && (!year || key.slice(0, 4) === year);
+}
+function syncRecruiterWeekToDateFilters() {
+  const date = $('#filterDate').value, month = $('#filterMonth').value, year = $('#filterYear').value || String(new Date().getFullYear());
+  if (date) {
+    $('#recruiterWeekStart').value = localDateKey(mondayFor(new Date(`${date}T00:00:00`)));
+    return;
+  }
+  if (!month && !$('#filterYear').value) return;
+  const periodStart = month ? new Date(Number(year), Number(month) - 1, 1) : new Date(Number(year), 0, 1);
+  const firstMonday = mondayFor(periodStart);
+  $('#recruiterWeekStart').value = localDateKey(firstMonday);
+}
+function recruiterWeekOverlapsDateFilters(weekStart) {
+  const [year, month, day] = weekStart.split('-').map(Number);
+  const monday = new Date(year, month - 1, day);
+  return Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(monday);
+    date.setDate(date.getDate() + index);
+    return dateFilterMatch(localDateKey(date));
+  }).some(Boolean);
 }
 function recruiterFilterMatches(value) {
   const selected = $('#recruiterFilter')?.value || '';
@@ -619,6 +643,7 @@ function syncRecruiterMonthToDateFilters(changedId) {
     $('#filterDate').value = '';
   }
   syncRecruiterMonthToDateFilters(id);
+  if (['filterMonth', 'filterDate', 'filterYear'].includes(id)) syncRecruiterWeekToDateFilters();
   cvSharePage = 0; persistDateFilters(); render(); renderWeekly();
 }));
 $('#clearDateFilters').addEventListener('click', () => { $('#filterMonth').value = ''; $('#filterDate').value = ''; $('#filterYear').value = ''; $('#recruiterFilter').value = ''; $('#dateSort').value = 'newest'; $('#recruiterMonth').value = localDateKey(new Date()).slice(0, 7); cvSharePage = 0; persistDateFilters(); render(); renderWeekly(); });
@@ -673,11 +698,15 @@ function renderRecruiterWeekly(recruiters) {
   const normalize = value => String(value || '').trim().toLocaleLowerCase();
   const sameRecruiter = (value, name) => normalize(value) === normalize(name);
   const countsFor = recruiter => {
-    const metrics = days.map(() => ({ shares: 0, shortlisted: new Set(), interviews: 0, offers: new Set(), joins: new Set(), rejected: new Set() }));
+    const metrics = days.map(() => ({ shares: 0, cvStages: {}, shortlisted: new Set(), interviews: 0, offers: new Set(), joins: new Set(), rejected: new Set() }));
     const periodCandidates = { shortlisted: new Set(), offers: new Set(), joins: new Set(), rejected: new Set() };
     cvShares.forEach(share => {
       const date = cvShareDate(share), index = days.findIndex(item => item.included && item.key === date);
-      if (index >= 0 && sameRecruiter(share.recruiter, recruiter)) metrics[index].shares++;
+      if (index >= 0 && sameRecruiter(share.recruiter, recruiter)) {
+        metrics[index].shares++;
+        const stage = cvShareStage(share);
+        metrics[index].cvStages[stage] = (metrics[index].cvStages[stage] || 0) + 1;
+      }
     });
     candidates.forEach(candidate => {
       const events = candidateEvents(candidate);
@@ -701,12 +730,19 @@ function renderRecruiterWeekly(recruiters) {
     return metrics.map((item, index) => ({ ...item, shortlisted: item.shortlisted.size, offers: item.offers.size, joins: item.joins.size, rejected: item.rejected.size, target: days[index].target, periodCandidates }));
   };
   const labels = [['CV profiles shared', 'shares'], ['Candidates shortlisted', 'shortlisted'], ['Interviews conducted', 'interviews'], ['Offers / closures', 'offers'], ['Candidates joined', 'joins'], ['Candidates rejected', 'rejected']];
-  const totals = values => Object.fromEntries(labels.map(([, key]) => [key, values.reduce((sum, item) => sum + item[key], 0)]));
+  const metricValue = (item, key) => key.startsWith('cvStage:') ? item.cvStages[key.slice(8)] || 0 : item[key];
   root.innerHTML = recruiters.map(recruiter => {
-    const values = countsFor(recruiter.name), total = totals(values), weeklyTarget = values.reduce((sum, item) => sum + item.target, 0);
+    const values = countsFor(recruiter.name);
+    const stageLabels = CV_SHARE_STAGE_REPORT_OPTIONS
+      .filter(stage => cvShares.some(share => sameRecruiter(share.recruiter, recruiter.name) && cvShareStage(share) === stage && days.some(item => item.included && item.key === cvShareDate(share))))
+      .map(stage => [`CV stage · ${stage}`, `cvStage:${stage}`]);
+    const reportLabels = [...labels, ...stageLabels];
+    const total = Object.fromEntries(reportLabels.map(([, key]) => [key, values.reduce((sum, item) => sum + metricValue(item, key), 0)]));
+    const weeklyTarget = values.reduce((sum, item) => sum + item.target, 0);
     for (const key of ['shortlisted', 'offers', 'joins', 'rejected']) total[key] = values[0]?.periodCandidates[key].size || 0;
-    const rows = labels.map(([label, key]) => {
+    const rows = reportLabels.map(([label, key]) => {
       const cells = values.map((item, index) => {
+        if (key.startsWith('cvStage:')) return `<td>${metricValue(item, key)}</td>`;
         if (key !== 'shares') return `<td>${item[key]}</td>`;
         if (!days[index].included) return '<td><strong class="recruiter-day-count">0</strong><small>Outside filter</small></td>';
         const target = item.target;
@@ -739,12 +775,14 @@ function renderRecruiterMonthly(recruiters) {
   const shareTarget = days.reduce((sum, item) => sum + item.target, 0);
   const sameRecruiter = value => String(value || '').trim().toLocaleLowerCase();
   const reportFor = recruiter => {
-    const report = { shares: 0, profiles: new Set(), shortlisted: new Set(), interviews: 0, offers: new Set(), joins: new Set(), rejected: new Set() };
+    const report = { shares: 0, profiles: new Set(), cvStages: {}, shortlisted: new Set(), interviews: 0, offers: new Set(), joins: new Set(), rejected: new Set() };
     cvShares.forEach(share => {
       const date = normalizedDateKey(cvShareDate(share));
       if (sameRecruiter(share.recruiter) !== sameRecruiter(recruiter.name) || !date.startsWith(`${monthKey}-`)) return;
       report.shares++;
       report.profiles.add(recruiterIdentity(share));
+      const stage = cvShareStage(share);
+      report.cvStages[stage] = (report.cvStages[stage] || 0) + 1;
     });
     candidates.forEach(candidate => {
       const events = candidateEvents(candidate);
@@ -771,10 +809,14 @@ function renderRecruiterMonthly(recruiters) {
     return report;
   };
   const dailyFor = recruiter => {
-    const rows = days.map(item => ({ ...item, shares: 0, shortlisted: new Set(), interviews: 0, offers: new Set(), joins: new Set(), rejected: new Set() }));
+    const rows = days.map(item => ({ ...item, shares: 0, cvStages: {}, shortlisted: new Set(), interviews: 0, offers: new Set(), joins: new Set(), rejected: new Set() }));
     cvShares.forEach(share => {
       const index = days.findIndex(item => item.key === normalizedDateKey(cvShareDate(share)));
-      if (index >= 0 && sameRecruiter(share.recruiter) === sameRecruiter(recruiter.name)) rows[index].shares++;
+      if (index >= 0 && sameRecruiter(share.recruiter) === sameRecruiter(recruiter.name)) {
+        rows[index].shares++;
+        const stage = cvShareStage(share);
+        rows[index].cvStages[stage] = (rows[index].cvStages[stage] || 0) + 1;
+      }
     });
     candidates.forEach(candidate => {
       const events = candidateEvents(candidate);
@@ -803,14 +845,15 @@ function renderRecruiterMonthly(recruiters) {
   root.innerHTML = recruiters.map(recruiter => {
     const report = reportFor(recruiter), sharePercent = shareTarget ? Math.min(100, Math.round(report.shares / shareTarget * 100)) : 0;
     const daily = dailyFor(recruiter);
-    const metrics = [['CV profiles shared', report.shares], ['Unique profiles', report.profiles], ['Shortlisted', report.shortlisted.size], ['Interviews conducted', report.interviews], ['Offers / closures', report.offers.size], ['Candidates joined', report.joins.size], ['Candidates rejected', report.rejected.size]];
-    const labels = [['CV profiles shared', 'shares'], ['Candidates shortlisted', 'shortlisted'], ['Interviews conducted', 'interviews'], ['Offers / closures', 'offers'], ['Candidates joined', 'joins'], ['Candidates rejected', 'rejected']];
+    const metrics = [['CV profiles shared', report.shares], ['Unique profiles', report.profiles], ['Shortlisted', report.shortlisted.size], ['Interviews conducted', report.interviews], ['Offers / closures', report.offers.size], ['Candidates joined', report.joins.size], ['Candidates rejected', report.rejected.size], ...Object.entries(report.cvStages).map(([stage, count]) => [`CV stage: ${stage}`, count])];
+    const labels = [['CV profiles shared', 'shares'], ['Candidates shortlisted', 'shortlisted'], ['Interviews conducted', 'interviews'], ['Offers / closures', 'offers'], ['Candidates joined', 'joins'], ['Candidates rejected', 'rejected'], ...Object.keys(report.cvStages).map(stage => [`CV stage: ${stage}`, `cvStage:${stage}`])];
     const headers = days.map(item => `<th>${item.date.toLocaleDateString(undefined, { weekday: 'short' })}<small>${item.date.getDate()} ${item.date.toLocaleDateString(undefined, { month: 'short' })}${item.date.getDay() === 6 ? `<br>${item.target ? 'Half day · target 2' : 'Off day'}` : item.date.getDay() === 0 ? '<br>Off day' : '<br>Target 4 shares'}</small></th>`).join('');
     const rows = labels.map(([label, key]) => {
+      const stage = key.startsWith('cvStage:') ? key.slice(8) : '';
       const cells = daily.map(item => key === 'shares'
         ? `<td><strong class="recruiter-day-count ${item.target === 0 ? 'off' : item.shares >= item.target ? 'met' : ''}">${item.shares}</strong><small>${item.target ? `of ${item.target}` : 'Off'}</small></td>`
-        : `<td>${item[key]}</td>`).join('');
-      const total = key === 'shares' ? report.shares : key === 'interviews' ? report.interviews : report[key].size;
+        : `<td>${stage ? item.cvStages[stage] || 0 : item[key]}</td>`).join('');
+      const total = stage ? report.cvStages[stage] : key === 'shares' ? report.shares : key === 'interviews' ? report.interviews : report[key].size;
       const totalCell = key === 'shares' ? `<strong class="recruiter-week-target">${total} / ${shareTarget}</strong>` : `<strong>${total}</strong>`;
       return `<tr><th scope="row">${label}</th>${cells}<td class="recruiter-week-total">${totalCell}</td></tr>`;
     }).join('');
@@ -936,7 +979,7 @@ function renderTrackers() {
 function renderCvShares() {
   if (!$('#cvShareRows')) return;
   const query = trackerSearch('cvshares');
-  const fields = ['recruiter', 'shareStatus', 'company', 'role', 'candidateName', 'designation', 'location', 'workLocation', 'experience', 'currentCompany', 'currentCtc', 'expectedCtc', 'noticePeriod', 'remarks', 'phone', 'email'];
+  const fields = ['recruiter', 'shareStatus', 'company', 'role', 'candidateName', 'designation', 'location', 'workLocation', 'experience', 'currentCompany', 'currentCtc', 'expectedCtc', 'noticePeriod', 'remarks', 'phone', 'email', 'cvStage'];
   const rows = cvShares.filter(share => dateFilterMatch(cvShareDate(share)) && recruiterFilterMatches(share.recruiter) && fields.some(field => String(share[field] || '').toLowerCase().includes(query)));
   rows.sort((a, b) => compareDates(cvShareDate(a), cvShareDate(b)));
   const pageSize = 200, pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
@@ -948,9 +991,9 @@ function renderCvShares() {
   const cell = value => `<td>${escapeHTML(value || '”?')}</td>`;
   let lastDate = null;
   $('#cvShareRows').innerHTML = pageRows.map(share => {
-    const date = cvShareDate(share), band = date !== lastDate ? `<tr class="date-band"><th colspan="19">${escapeHTML(date ? displayDate(`${date}T12:00:00`) : 'Date not set')} <span>${dateCounts.get(date)} CV shares</span></th></tr>` : '';
+    const date = cvShareDate(share), band = date !== lastDate ? `<tr class="date-band"><th colspan="20">${escapeHTML(date ? displayDate(`${date}T12:00:00`) : 'Date not set')} <span>${dateCounts.get(date)} CV shares</span></th></tr>` : '';
     lastDate = date;
-    return `${band}<tr><td><input type="checkbox" data-cv-share-select="${escapeHTML(share.id)}" aria-label="Select CV share for ${escapeHTML(share.candidateName)}" ${selectedCvShareIds.has(share.id) ? 'checked' : ''}></td>${cell(share.sharedAt)}${cell(share.recruiter)}${cell(share.shareStatus)}${cell(share.company)}${cell(share.role)}${cell(share.candidateName)}${cell(share.designation)}${cell(share.location)}${cell(share.workLocation)}${cell(share.experience)}${cell(share.currentCompany)}${cell(share.currentCtc)}${cell(share.expectedCtc)}${cell(share.noticePeriod)}${cell(share.remarks)}${cell(share.phone)}${cell(share.email)}<td><button class="action-button" type="button" data-edit-cv-share="${escapeHTML(share.id)}">Edit</button><button class="action-button delete" type="button" data-delete-cv-share="${escapeHTML(share.id)}">Delete</button></td></tr>`;
+    return `${band}<tr><td><input type="checkbox" data-cv-share-select="${escapeHTML(share.id)}" aria-label="Select CV share for ${escapeHTML(share.candidateName)}" ${selectedCvShareIds.has(share.id) ? 'checked' : ''}></td>${cell(share.sharedAt)}${cell(share.recruiter)}${cell(share.shareStatus)}${cell(share.company)}${cell(share.role)}${cell(share.candidateName)}${cell(share.designation)}${cell(share.location)}${cell(share.workLocation)}${cell(share.experience)}${cell(share.currentCompany)}${cell(share.currentCtc)}${cell(share.expectedCtc)}${cell(share.noticePeriod)}${cell(share.remarks)}${cell(share.phone)}${cell(share.email)}${cell(share.cvStage)}<td><button class="action-button" type="button" data-edit-cv-share="${escapeHTML(share.id)}">Edit</button><button class="action-button delete" type="button" data-delete-cv-share="${escapeHTML(share.id)}">Delete</button></td></tr>`;
   }).join('');
   $('#cvShareEmpty').hidden = rows.length > 0;
   const selectedVisible = pageRows.filter(share => selectedCvShareIds.has(share.id)).length;
@@ -978,7 +1021,7 @@ function renderImportedShareHistory() {
   importedSharePage = Math.min(importedSharePage, pages - 1);
   const pageRows = rows.slice(importedSharePage * pageSize, (importedSharePage + 1) * pageSize);
   visibleImportedSharePageIds = pageRows.map(share => share.id);
-  root.innerHTML = pageRows.map(share => `<tr><td><input type="checkbox" data-imported-share-select="${escapeHTML(share.id)}" aria-label="Select imported CV share for ${escapeHTML(share.candidateName)}" ${selectedImportedShareIds.has(share.id) ? 'checked' : ''}></td><td>${escapeHTML(share.sharedAt || '-')}</td><td>${escapeHTML(share.recruiter || '-')}</td><td>${escapeHTML(share.company || '-')}</td><td>${escapeHTML(share.role || share.designation || '-')}</td><td>${escapeHTML(share.candidateName || '-')}</td><td>${escapeHTML(share.location || share.workLocation || '-')}</td><td>${escapeHTML(share.experience || '-')}</td><td>${escapeHTML(share.shareStatus || '-')}</td><td><div class="row-actions"><button class="action-button" type="button" data-edit-imported-share="${escapeHTML(share.id)}">Edit</button><button class="action-button delete" type="button" data-delete-imported-share="${escapeHTML(share.id)}">Delete</button></div></td></tr>`).join('');
+  root.innerHTML = pageRows.map(share => `<tr><td><input type="checkbox" data-imported-share-select="${escapeHTML(share.id)}" aria-label="Select imported CV share for ${escapeHTML(share.candidateName)}" ${selectedImportedShareIds.has(share.id) ? 'checked' : ''}></td><td>${escapeHTML(share.sharedAt || '-')}</td><td>${escapeHTML(share.recruiter || '-')}</td><td>${escapeHTML(share.company || '-')}</td><td>${escapeHTML(share.role || share.designation || '-')}</td><td>${escapeHTML(share.candidateName || '-')}</td><td>${escapeHTML(share.location || share.workLocation || '-')}</td><td>${escapeHTML(share.experience || '-')}</td><td>${escapeHTML(share.shareStatus || '-')}</td><td>${escapeHTML(share.cvStage || '-')}</td><td><div class="row-actions"><button class="action-button" type="button" data-edit-imported-share="${escapeHTML(share.id)}">Edit</button><button class="action-button delete" type="button" data-delete-imported-share="${escapeHTML(share.id)}">Delete</button></div></td></tr>`).join('');
   $('#importedShareRecordCount').textContent = `${rows.length} imported CV share row${rows.length === 1 ? '' : 's'}`;
   $('#importedShareEmpty').hidden = rows.length > 0;
   const selectedVisible = pageRows.filter(share => selectedImportedShareIds.has(share.id)).length;
@@ -1096,8 +1139,8 @@ function openCvShareDialog(share) {
   form.elements.id.value = share?.id || '';
   $('#cvShareDialogTitle').textContent = share ? 'Edit CV share' : 'Add CV share';
   $('#saveCvShare').textContent = share ? 'Save changes' : 'Save CV share';
-  if (share) for (const field of ['sharedAt', 'recruiter', 'shareStatus', 'company', 'role', 'candidateName', 'designation', 'location', 'workLocation', 'experience', 'currentCompany', 'currentCtc', 'expectedCtc', 'noticePeriod', 'remarks', 'phone', 'email']) form.elements[field].value = share[field] || '';
-  else { form.elements.sharedAt.value = localDateKey(new Date()); if (talentSession?.role === 'recruiter') form.elements.recruiter.value = talentSession.recruiter?.name || ''; }
+  if (share) for (const field of ['sharedAt', 'recruiter', 'shareStatus', 'company', 'role', 'candidateName', 'designation', 'location', 'workLocation', 'experience', 'currentCompany', 'currentCtc', 'expectedCtc', 'noticePeriod', 'remarks', 'phone', 'email', 'cvStage']) form.elements[field].value = share[field] || '';
+  else { form.elements.sharedAt.value = localDateKey(new Date()); form.elements.cvStage.value = 'Shared with client'; if (talentSession?.role === 'recruiter') form.elements.recruiter.value = talentSession.recruiter?.name || ''; }
   $('#cvShareDialog').showModal();
   form.elements.candidateName.focus();
 }
@@ -1474,6 +1517,7 @@ async function submitHistoricalImport(names, individual = false) {
 }
 let importReports = [];
 async function loadImportReports() {
+  if (talentSession?.role === 'recruiter') return;
   try {
     importReports = await api('/ta-imports');
     const existing = new Set(importReports.map(item => item.id));
@@ -1514,7 +1558,6 @@ $('#importSheetChoices').addEventListener('change', event => { const input = eve
 $('#confirmImportOne').addEventListener('click', () => submitHistoricalImport([activeImportSheet], true));
 $('#confirmImport').addEventListener('click', () => submitHistoricalImport(importSheets.filter(sheet => sheet.selected).map(sheet => sheet.name)));
 $('#trackerImportDialog').addEventListener('close', () => { const result = $('#workspaceMessage'); if (result.textContent.startsWith('Historical import report')) result.hidden = false; });
-loadImportReports();
 function activateTrackerTab(selected, persist = true) {
   const active = TRACKER_TABS.includes(selected) ? selected : 'pipeline';
   const activeButton = document.querySelector(`[data-tab="${active}"]`);
@@ -1563,6 +1606,7 @@ $('#recruiterMonth').addEventListener('change', () => {
   $('#filterMonth').value = month;
   if (![...$('#filterYear').options].some(option => option.value === year)) $('#filterYear').insertAdjacentHTML('beforeend', `<option value="${year}">${year}</option>`);
   $('#filterYear').value = year;
+  syncRecruiterWeekToDateFilters();
   cvSharePage = 0; persistDateFilters(); render(); renderWeekly();
 });
 $('#addRecruiter')?.addEventListener('click', () => { $('#newRecruiterName')?.focus(); $('#newRecruiterName')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
@@ -1576,6 +1620,7 @@ $('#recruiterWeekStart').addEventListener('change', () => {
   if (Number.isNaN(date.getTime())) return;
   const monday = mondayFor(date);
   $('#recruiterWeekStart').value = localDateKey(monday);
+  if (!recruiterWeekOverlapsDateFilters($('#recruiterWeekStart').value)) syncRecruiterWeekToDateFilters();
   renderRecruiterAnalytics();
 });
 $('#refreshRecruiterAnalytics').addEventListener('click', loadRecruiterAnalyticsData);
@@ -1627,11 +1672,16 @@ function applyTalentRole() {
   document.body.classList.add('recruiter-account');
   document.querySelector('.page-heading p').textContent = `Signed in as ${talentSession.recruiter?.name || 'recruiter'} — this workspace shows your assigned records.`;
   $('#importTracker').hidden = true;
-  document.querySelector('[data-tab="recruiters"]').hidden = true;
-  document.querySelector('[data-tab="importhistory"]').hidden = true;
+  document.querySelector('.historical-imports').hidden = true;
+  document.querySelector('.historical-imported-records h2').textContent = 'Your imported CV share records';
+  document.querySelector('.historical-imported-records .panel-heading p').textContent = 'Review imported CV share rows assigned to your recruiter account. Historical workbook archives remain available to the Talent Acquisition administrator.';
+  $('#historyAddRecruiter').hidden = true;
+  $('#importedShareRecruiter').parentElement.hidden = true;
+  $('#assignImportedShareRecruiter').hidden = true;
   document.querySelector('.recruiter-filter').hidden = true;
   document.querySelectorAll('.recruiter-management').forEach(section => { section.hidden = true; });
   $('#recruiterFilter').disabled = true;
+  $('#recruiterFilter').value = talentSession.recruiter?.name || '';
   const candidateRecruiter = $('#candidateForm').elements.recruiter;
   candidateRecruiter.value = talentSession.recruiter?.name || ''; candidateRecruiter.readOnly = true;
   const shareRecruiter = $('#cvShareForm').elements.recruiter;
@@ -1645,6 +1695,7 @@ populateStageOptions();
   try { talentSession = await api('/auth/session'); }
   catch (_) { talentSession = null; }
   applyTalentRole();
+  if (talentSession?.role !== 'recruiter') await loadImportReports();
   await loadRecruiterAnalyticsData(true);
   if (talentSession?.role === 'recruiter') {
     const filter = $('#recruiterFilter');

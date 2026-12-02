@@ -106,6 +106,30 @@ test('candidate pipeline supports validation, updates, and deletion', async () =
   cookie = crmLogin.headers.get('set-cookie').split(';')[0];
 });
 
+test('CV share pipeline stage validates and persists', async () => {
+  const talentLogin = await call('POST', '/api/auth/login', {
+    product: 'talent', email: 'avvni.sharrma@righthead.in', password: TALENT_PASSWORD
+  });
+  assert.equal(talentLogin.status, 200);
+  cookie = talentLogin.headers.get('set-cookie').split(';')[0];
+
+  const created = await call('POST', '/api/ta-cv-shares', {
+    sharedAt: '2026-12-02', recruiter: 'Rashi', candidateName: 'CV Stage Candidate',
+    cvStage: 'Shortlisted for TI'
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.json.cvStage, 'Shortlisted for TI');
+
+  const invalid = await call('PUT', `/api/ta-cv-shares/${created.json.id}`, { cvStage: 'Unrecognized stage' });
+  assert.equal(invalid.status, 400);
+
+  const updated = await call('PUT', `/api/ta-cv-shares/${created.json.id}`, { cvStage: 'Awaiting feedback' });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.json.cvStage, 'Awaiting feedback');
+  const listed = await call('GET', '/api/ta-cv-shares');
+  assert.equal(listed.json.find(share => share.id === created.json.id).cvStage, 'Awaiting feedback');
+});
+
 test('Interview Tracker export uses the ordered eleven fields for existing and newly imported records', async () => {
   const talentLogin = await call('POST', '/api/auth/login', {
     product: 'talent', email: 'avvni.sharrma@righthead.in', password: TALENT_PASSWORD

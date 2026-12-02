@@ -370,9 +370,14 @@ function candidateImportStage(stage) {
   if (/interview/.test(key)) return 'Interview';
   return 'Screening';
 }
+const CV_SHARE_STAGES = [
+  'Shared with client', 'Awaiting feedback', 'Shortlisted for TI', 'Interview scheduled',
+  'Interview completed', 'Selected', 'Offer released', 'Joined', 'Not shortlisted',
+  'Rejected', 'On hold', 'Withdrawn'
+];
 function cleanCvShareInput(value, partial = false, validateEmail = true) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: 'CV share data must be an object' };
-  const limits = { sharedAt: 10, recruiter: 200, shareStatus: 250, company: 200, role: 200, candidateName: 200, designation: 200, location: 200, workLocation: 250, experience: 100, currentCompany: 200, currentCtc: 100, expectedCtc: 100, noticePeriod: 120, remarks: 3000, phone: 50, email: 254 };
+  const limits = { sharedAt: 10, recruiter: 200, shareStatus: 250, company: 200, role: 200, candidateName: 200, designation: 200, location: 200, workLocation: 250, experience: 100, currentCompany: 200, currentCtc: 100, expectedCtc: 100, noticePeriod: 120, remarks: 3000, phone: 50, email: 254, cvStage: 80 };
   const clean = {};
   for (const [field, max] of Object.entries(limits)) {
     if (value[field] === undefined) continue;
@@ -382,6 +387,7 @@ function cleanCvShareInput(value, partial = false, validateEmail = true) {
   if (!partial && !clean.candidateName) return { error: 'Candidate name is required.' };
   if (validateEmail && clean.email && !EMAIL_PATTERN.test(clean.email)) return { error: 'Email is not valid.' };
   if (clean.sharedAt && (!/^\d{4}-\d{2}-\d{2}$/.test(clean.sharedAt) || Number.isNaN(new Date(`${clean.sharedAt}T00:00:00Z`).getTime()))) return { error: 'Choose a valid share date.' };
+  if (clean.cvStage && !CV_SHARE_STAGES.includes(clean.cvStage)) return { error: 'Choose a valid CV stage.' };
   return { clean };
 }
 const CALLS = ['not_called', 'connected', 'no_answer', 'busy', 'callback'];
@@ -1129,7 +1135,7 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
   })));
   const offerRows = candidates.filter(c => ['Shortlisted', 'Offer', 'Joining'].includes(c.stage)).map(c => ({ 'TA Name': c.recruiter || '', Month: c.month || (c.doj ? c.doj.slice(0, 7) : weekStart.slice(0, 7)), Company: c.company || '', Profile: c.role || '', Candidate: c.name, Status: c.stage, 'Final Call': c.finalCall || '', 'Joining Date': c.doj || '', Remarks: c.remarks || '' }));
   const joinedRows = candidates.filter(c => ['Joined', 'Joining'].includes(c.stage)).map(c => ({ 'TA Name': c.recruiter || '', Month: c.month || (c.doj ? c.doj.slice(0, 7) : weekStart.slice(0, 7)), Company: c.company || '', Profile: c.role || '', Candidate: c.name, Status: c.stage, 'Joining Date': c.doj || '', Remarks: c.remarks || '' }));
-  const cvShareRows = (db.taCvShares || []).map(share => ({ 'Share Date': share.sharedAt || '', Recruiter: share.recruiter || '', 'Share Status / Time': share.shareStatus || '', Company: share.company || '', Profile: share.role || '', Candidate: share.candidateName || '', Designation: share.designation || '', Location: share.location || '', 'Work Location': share.workLocation || '', Experience: share.experience || '', 'Current Company': share.currentCompany || '', 'Current CTC': share.currentCtc || '', 'Expected CTC': share.expectedCtc || '', 'Notice Period': share.noticePeriod || '', Remarks: share.remarks || '', Phone: share.phone || '', Email: share.email || '' }));
+  const cvShareRows = (db.taCvShares || []).map(share => ({ 'Share Date': share.sharedAt || '', Recruiter: share.recruiter || '', 'Share Status / Time': share.shareStatus || '', Company: share.company || '', Profile: share.role || '', Candidate: share.candidateName || '', Designation: share.designation || '', Location: share.location || '', 'Work Location': share.workLocation || '', Experience: share.experience || '', 'Current Company': share.currentCompany || '', 'Current CTC': share.currentCtc || '', 'Expected CTC': share.expectedCtc || '', 'Notice Period': share.noticePeriod || '', Remarks: share.remarks || '', Phone: share.phone || '', Email: share.email || '', 'CV Stage': share.cvStage || '' }));
   const reports = db.weeklyReports.filter(r => r.weekStart === weekStart);
   const weeklyRows = [];
   for (const recruiter of new Set([...candidates.flatMap(c => [c.recruiter, ...(c.interviews || []).map(i => i.recruiter)]).filter(Boolean), ...(db.taCvShares || []).map(share => share.recruiter).filter(Boolean), ...reports.map(r => r.recruiter)])) {
