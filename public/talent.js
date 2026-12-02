@@ -509,7 +509,29 @@ $('#cvShareRows').addEventListener('click', async event => {
   try { await api(`/ta-cv-shares/${encodeURIComponent(share.id)}`, 'DELETE'); await loadCvShares(); }
   catch (error) { $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false; }
 });
-$('#cvShareRows').addEventListener('change', event => {
+$('#cvShareRows').addEventListener('change', async event => {
+  const stageSelect = event.target.closest('[data-cv-share-stage]');
+  if (stageSelect) {
+    const share = cvShares.find(item => item.id === stageSelect.dataset.cvShareStage);
+    if (!share) return;
+    const previousStage = CV_SHARE_STAGE_OPTIONS.includes(share.cvStage) ? share.cvStage : '';
+    if (stageSelect.value === previousStage) return;
+    stageSelect.disabled = true;
+    try {
+      Object.assign(share, await api(`/ta-cv-shares/${encodeURIComponent(share.id)}`, 'PUT', { cvStage: stageSelect.value }));
+      render();
+      renderWeekly();
+      $('#workspaceMessage').textContent = 'CV stage updated.';
+      $('#workspaceMessage').hidden = false;
+    } catch (error) {
+      stageSelect.value = previousStage;
+      $('#workspaceMessage').textContent = error.message;
+      $('#workspaceMessage').hidden = false;
+    } finally {
+      if (stageSelect.isConnected) stageSelect.disabled = false;
+    }
+    return;
+  }
   const box = event.target.closest('[data-cv-share-select]'); if (!box) return;
   if (box.checked) selectedCvShareIds.add(box.dataset.cvShareSelect); else selectedCvShareIds.delete(box.dataset.cvShareSelect);
   renderCvShares();
@@ -992,8 +1014,10 @@ function renderCvShares() {
   let lastDate = null;
   $('#cvShareRows').innerHTML = pageRows.map(share => {
     const date = cvShareDate(share), band = date !== lastDate ? `<tr class="date-band"><th colspan="20">${escapeHTML(date ? displayDate(`${date}T12:00:00`) : 'Date not set')} <span>${dateCounts.get(date)} CV shares</span></th></tr>` : '';
+    const selectedStage = cvShareStage(share);
+    const stageOptions = [`<option value="" ${selectedStage === 'Not set' ? 'selected' : ''}>Not set</option>`, ...CV_SHARE_STAGE_OPTIONS.map(stage => `<option value="${escapeHTML(stage)}" ${selectedStage === stage ? 'selected' : ''}>${escapeHTML(stage)}</option>`)].join('');
     lastDate = date;
-    return `${band}<tr><td><input type="checkbox" data-cv-share-select="${escapeHTML(share.id)}" aria-label="Select CV share for ${escapeHTML(share.candidateName)}" ${selectedCvShareIds.has(share.id) ? 'checked' : ''}></td>${cell(share.sharedAt)}${cell(share.recruiter)}${cell(share.shareStatus)}${cell(share.company)}${cell(share.role)}${cell(share.candidateName)}${cell(share.designation)}${cell(share.location)}${cell(share.workLocation)}${cell(share.experience)}${cell(share.currentCompany)}${cell(share.currentCtc)}${cell(share.expectedCtc)}${cell(share.noticePeriod)}${cell(share.remarks)}${cell(share.phone)}${cell(share.email)}${cell(share.cvStage)}<td><button class="action-button" type="button" data-edit-cv-share="${escapeHTML(share.id)}">Edit</button><button class="action-button delete" type="button" data-delete-cv-share="${escapeHTML(share.id)}">Delete</button></td></tr>`;
+    return `${band}<tr><td><input type="checkbox" data-cv-share-select="${escapeHTML(share.id)}" aria-label="Select CV share for ${escapeHTML(share.candidateName)}" ${selectedCvShareIds.has(share.id) ? 'checked' : ''}></td>${cell(share.sharedAt)}${cell(share.recruiter)}${cell(share.shareStatus)}${cell(share.company)}${cell(share.role)}${cell(share.candidateName)}${cell(share.designation)}${cell(share.location)}${cell(share.workLocation)}${cell(share.experience)}${cell(share.currentCompany)}${cell(share.currentCtc)}${cell(share.expectedCtc)}${cell(share.noticePeriod)}${cell(share.remarks)}${cell(share.phone)}${cell(share.email)}<td><label class="sr-only" for="cv-stage-${escapeHTML(share.id)}">CV stage for ${escapeHTML(share.candidateName)}</label><select class="stage-select cv-share-stage-select" id="cv-stage-${escapeHTML(share.id)}" data-cv-share-stage="${escapeHTML(share.id)}">${stageOptions}</select></td><td><button class="action-button" type="button" data-edit-cv-share="${escapeHTML(share.id)}">Edit</button><button class="action-button delete" type="button" data-delete-cv-share="${escapeHTML(share.id)}">Delete</button></td></tr>`;
   }).join('');
   $('#cvShareEmpty').hidden = rows.length > 0;
   const selectedVisible = pageRows.filter(share => selectedCvShareIds.has(share.id)).length;
