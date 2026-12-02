@@ -665,20 +665,24 @@ function renderRecruiterWeekly(recruiters) {
   const [year, month, day] = input.value.split('-').map(Number);
   const monday = new Date(year, month - 1, day);
   if (Number.isNaN(monday.getTime())) { root.innerHTML = '<p class="empty-state compact">Choose a valid Monday to view weekly recruiter data.</p>'; return; }
-  const days = Array.from({ length: 6 }, (_, index) => { const date = new Date(monday); date.setDate(date.getDate() + index); return { date, key: localDateKey(date), target: recruiterSaturdayTarget(date) }; });
+  const days = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(monday); date.setDate(date.getDate() + index);
+    const key = localDateKey(date), included = dateFilterMatch(key);
+    return { date, key, included, target: included ? recruiterSaturdayTarget(date) : 0 };
+  });
   const normalize = value => String(value || '').trim().toLocaleLowerCase();
   const sameRecruiter = (value, name) => normalize(value) === normalize(name);
   const countsFor = recruiter => {
     const metrics = days.map(() => ({ shares: 0, shortlisted: new Set(), interviews: 0, offers: new Set(), joins: new Set(), rejected: new Set() }));
     const periodCandidates = { shortlisted: new Set(), offers: new Set(), joins: new Set(), rejected: new Set() };
     cvShares.forEach(share => {
-      const date = cvShareDate(share), index = days.findIndex(item => item.key === date);
+      const date = cvShareDate(share), index = days.findIndex(item => item.included && item.key === date);
       if (index >= 0 && sameRecruiter(share.recruiter, recruiter)) metrics[index].shares++;
     });
     candidates.forEach(candidate => {
       const events = candidateEvents(candidate);
       events.forEach(event => {
-        const index = days.findIndex(item => item.key === normalizedDateKey(event.at || event.date));
+        const index = days.findIndex(item => item.included && item.key === normalizedDateKey(event.at || event.date));
         if (index < 0 || !sameRecruiter(event.recruiter || candidate.recruiter, recruiter)) return;
         if (event.stage === 'Shortlisted') { metrics[index].shortlisted.add(candidate.id); periodCandidates.shortlisted.add(candidate.id); }
         if (event.stage === 'Offer') { metrics[index].offers.add(candidate.id); periodCandidates.offers.add(candidate.id); }
@@ -689,7 +693,7 @@ function renderRecruiterWeekly(recruiters) {
         ? [{ date: candidate.interviewDate, recruiter: candidate.recruiter, candidateStatus: candidate.interviewStatus, clientStatus: candidate.clientStatus, finalCall: candidate.finalCall }]
         : [];
       (candidate.interviews?.length ? candidate.interviews : legacy).forEach(interview => {
-        const index = days.findIndex(item => item.key === normalizedDateKey(interview.date || candidate.interviewDate));
+        const index = days.findIndex(item => item.included && item.key === normalizedDateKey(interview.date || candidate.interviewDate));
         if (index < 0 || !sameRecruiter(interview.recruiter || candidate.recruiter, recruiter)) return;
         if (days[index].key <= localDateKey(new Date())) metrics[index].interviews++;
       });
@@ -704,6 +708,7 @@ function renderRecruiterWeekly(recruiters) {
     const rows = labels.map(([label, key]) => {
       const cells = values.map((item, index) => {
         if (key !== 'shares') return `<td>${item[key]}</td>`;
+        if (!days[index].included) return '<td><strong class="recruiter-day-count">0</strong><small>Outside filter</small></td>';
         const target = item.target;
         const state = target === 0 ? 'off' : item.shares >= target ? 'met' : '';
         return `<td><strong class="recruiter-day-count ${state}">${item.shares}</strong><small>${target ? `of ${target}` : 'Off'}</small></td>`;
@@ -711,8 +716,9 @@ function renderRecruiterWeekly(recruiters) {
       const totalTarget = key === 'shares' ? `<strong class="recruiter-week-target">${total.shares} / ${weeklyTarget}</strong>` : `<strong>${total[key]}</strong>`;
       return `<tr><th scope="row">${label}</th>${cells}<td class="recruiter-week-total">${totalTarget}</td></tr>`;
     }).join('');
-    const columns = days.map(item => `<th>${item.date.toLocaleDateString(undefined, { weekday: 'short' })}<small>${item.date.getDate()} ${item.date.toLocaleDateString(undefined, { month: 'short' })}${item.date.getDay() === 6 ? `<br>${item.target ? 'Half day · target 2' : 'Off day'}` : '<br>Target 4 shares'}</small></th>`).join('');
-    return `<article class="recruiter-weekly-card"><div class="recruiter-weekly-card-heading"><h4>${escapeHTML(recruiter.name)}</h4><span>Profile share target: ${weeklyTarget} this week</span></div><div class="table-wrap recruiter-weekly-table-wrap"><table class="recruiter-weekly-table"><thead><tr><th>Weekly metric</th>${columns}<th>Week total</th></tr></thead><tbody>${rows}</tbody></table></div></article>`;
+    const columns = days.map(item => `<th>${item.date.toLocaleDateString(undefined, { weekday: 'short' })}<small>${item.date.getDate()} ${item.date.toLocaleDateString(undefined, { month: 'short' })}${!item.included ? '<br>Outside filter' : item.date.getDay() === 6 ? `<br>${item.target ? 'Half day · target 2' : 'Off day'}` : '<br>Target 4 shares'}</small></th>`).join('');
+    const targetScope = days.every(item => item.included) ? 'this week' : 'in selected dates';
+    return `<article class="recruiter-weekly-card"><div class="recruiter-weekly-card-heading"><h4>${escapeHTML(recruiter.name)}</h4><span>Profile share target: ${weeklyTarget} ${targetScope}</span></div><div class="table-wrap recruiter-weekly-table-wrap"><table class="recruiter-weekly-table"><thead><tr><th>Weekly metric</th>${columns}<th>Week total</th></tr></thead><tbody>${rows}</tbody></table></div></article>`;
   }).join('');
 }
 function renderRecruiterMonthly(recruiters) {
@@ -1006,7 +1012,7 @@ function candidateEvents(candidate) {
       : stage === 'Offer' ? interview.offeredDate
       : stage === 'Joined' ? interview.doj
       : interview.rejectedDate;
-    const date = normalizedDateKey(stageDate || interview.date);
+    const date = normalizedDateKey(stageDate);
     if (stage && date && !events.some(event => event.stage === stage && normalizedDateKey(event.at || event.date) === date)) {
       events.push({ stage, at: `${date}T12:00:00`, recruiter: interview.recruiter || candidate.recruiter });
     }
@@ -1020,16 +1026,6 @@ function candidateEvents(candidate) {
   for (const item of datedStages) {
     const date = normalizedDateKey(item.date);
     if (date && !events.some(event => event.stage === item.stage && normalizedDateKey(event.at || event.date) === date)) events.push({ stage: item.stage, at: `${date}T12:00:00`, recruiter: candidate.recruiter });
-  }
-  // Older records can have a current pipeline stage without a matching
-  // statusHistory entry or stage-specific date. Count that current stage in
-  // recruiter analytics using the record's last update (or creation) date.
-  const currentStage = String(candidate.stage || '').trim();
-  const currentStageDate = normalizedDateKey(candidate.updatedAt || candidate.createdAt);
-  if (['Shortlisted', 'Offer', 'Joining', 'Joined', 'Rejected'].includes(currentStage)
-      && currentStageDate
-      && !events.some(event => event.stage === currentStage)) {
-    events.push({ stage: currentStage, at: `${currentStageDate}T12:00:00`, recruiter: candidate.recruiter });
   }
   return events;
 }
