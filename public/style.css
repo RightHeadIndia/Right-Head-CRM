@@ -1098,6 +1098,50 @@ td a:hover {
   height: 38px;
 }
 
+.client-filter-row {
+  display: grid;
+  flex: 1 0 100%;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.client-filter-row select, .client-filter-row .btn {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  border-radius: 8px;
+}
+
+.client-filter-row select {
+  padding: 0 34px 0 14px;
+  font-size: 14px;
+}
+
+.client-filter-row .btn {
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.client-filter-row .btn.small { font-size: 14px; }
+
+@media (max-width: 1400px) {
+  .client-filter-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@media (max-width: 900px) {
+  .client-filter-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 560px) {
+  .client-filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 380px) {
+  .client-filter-row { grid-template-columns: 1fr; }
+}
+
 .mail-thread-option {
   display: flex;
   align-items: flex-start;
