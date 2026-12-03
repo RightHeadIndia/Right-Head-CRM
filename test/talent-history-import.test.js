@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const XLSX = require('xlsx');
 const { extractWorkbook, importWorkbook, rebuildWorkbook } = require('../lib/talent-history-import');
+const { buildRecruitmentMis } = require('../lib/talent-mis');
 
 function fixtureWorkbook() {
   const workbook = XLSX.utils.book_new();
@@ -88,6 +89,43 @@ test('imports headerless Joined Offered rows in the standard eight-column order'
   assert.equal(candidate.doj, '2026-05-25');
   assert.equal(candidate.remarks, 'Offered Accepted 23 Fixed and 3 Lakh Variable');
   assert.equal(report.candidatesCreated, 1);
+});
+
+test('keeps selected separate from offered and does not infer outcomes from a sheet name or joining date', () => {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['TA Name', 'Month', 'Company', 'Profile', 'Candidate', 'Status', 'Final Call', 'DOJ', 'Remarks'],
+    ['Asha', '2026-03', 'Acme', 'Engineer', 'Selected Candidate', 'Selected', '', '', ''],
+    ['Asha', '', 'Acme', 'Engineer', 'Undated Selected Candidate', 'Selected', '', '', '']
+  ]), 'Shortlisted Offered');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['TA Name', 'Month', 'Company', 'Profile', 'Candidate', 'Status', 'Joining date', 'Remarks'],
+    ['Asha', '2026-03', 'Acme', 'Engineer', 'Discussion Candidate', 'In Discussion', '2026-03-10', ''],
+    ['Asha', '2026-03', 'Acme', 'Engineer', 'Joining Candidate', 'Joining', '2026-03-11', '']
+  ]), 'Joined Offered');
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['Candidate', 'Company', 'Profile', 'Interview Date', 'Candidate Status', 'Client Status', 'Selected Date', 'Offered Date', 'Recruiter'],
+    ['Interview Selected', 'Acme', 'Engineer', '2026-03-05', 'Interviewed', 'Selected', '2026-03-06', '', 'Asha'],
+    ['Interview Offered', 'Acme', 'Engineer', '2026-03-05', 'Offered', 'Offer released', '', '2026-03-07', 'Asha']
+  ]), 'Interview Tracker');
+
+  const db = { candidates: [], taHistoricalImports: [] };
+  const names = extractWorkbook(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })).detected.map(sheet => sheet.name);
+  importWorkbook(db, XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), names, 'outcomes.xlsx');
+
+  const selected = db.candidates.find(candidate => candidate.name === 'Selected Candidate');
+  const discussion = db.candidates.find(candidate => candidate.name === 'Discussion Candidate');
+  const joining = db.candidates.find(candidate => candidate.name === 'Joining Candidate');
+  assert.equal(selected.stage, 'Offer', 'the pipeline stage remains compatible with existing candidate views');
+  assert.equal(selected.statusHistory[0].stage, 'Selected');
+  assert.equal(discussion.stage, 'Screening');
+  assert.equal(joining.stage, 'Joined');
+
+  const report = buildRecruitmentMis({ now: new Date('2026-03-15T12:00:00Z'), candidates: db.candidates });
+  assert.equal(report.summary.selected, 2);
+  assert.equal(report.summary.offered, 1);
+  assert.equal(report.summary.joined, 1);
+  assert.ok(report.dataQuality.undatedMilestones > 0, 'an outcome without a reliable date is not assigned to the import date');
 });
 
 test('imports CV shares without assigning a positional value as recruiter when no recruiter header exists', () => {

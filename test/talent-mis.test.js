@@ -169,6 +169,66 @@ test('weekly and monthly date windows reconcile on dated activity and exclude Su
   assert.deepEqual(activityTotals, [2, 2, 1, 1, 0, 0, 0]);
 });
 
+test('candidate outcomes count even without a linked CV-share record', () => {
+  const candidate = {
+    id: 'funnel-candidate',
+    name: 'Jordan Lee',
+    email: 'jordan@example.test',
+    company: 'Acme',
+    role: 'Engineer',
+    recruiter: 'Asha',
+    statusHistory: [{ stage: 'Shortlisted', at: '2026-03-10', recruiter: 'Asha', company: 'Acme', role: 'Engineer' }]
+  };
+  const range = { startDate: '2026-03-09', endDate: '2026-03-14', excludeSunday: true };
+  const noShare = buildRecruitmentMis({ now: today, candidates: [candidate], filters: range });
+  assert.equal(noShare.summary.shortlisted, 1);
+  assert.equal(noShare.dataQuality.milestonesWithoutCvShare, 1);
+
+  const nameOnly = buildRecruitmentMis({
+    now: today,
+    candidates: [{
+      id: 'name-only-candidate', name: 'Taylor Kim', recruiter: 'Asha',
+      statusHistory: [{ stage: 'Shortlisted', at: '2026-03-10', recruiter: 'Asha' }]
+    }],
+    filters: range
+  });
+  assert.equal(nameOnly.summary.shortlisted, 1, 'candidate-only rows are not dropped when company/profile/contact fields are empty');
+
+  const undatedCurrentStage = buildRecruitmentMis({
+    now: today,
+    candidates: [{
+      id: 'legacy-shortlisted', name: 'Morgan Lee', stage: 'Shortlisted', month: 'March 2026',
+      createdAt: '2026-02-20T10:00:00Z', recruiter: 'Asha'
+    }],
+    filters: { startDate: '2026-03-01', endDate: '2026-03-31' }
+  });
+  assert.equal(undatedCurrentStage.summary.shortlisted, 1, 'current shortlist records use the same month fallback as the Shortlisted section');
+
+  const earlierShare = buildRecruitmentMis({
+    now: today,
+    candidates: [candidate],
+    cvShares: [{
+      id: 'earlier-share', company: 'Acme', role: 'Engineer', candidateName: 'Jordan Lee',
+      email: 'jordan@example.test', recruiter: 'Asha', sharedAt: '2026-03-02'
+    }],
+    filters: { ...range, date: '2026-03-10' }
+  });
+  assert.equal(earlierShare.summary.cvShared, 0);
+  assert.equal(earlierShare.summary.shortlisted, 1);
+
+  const laterShare = buildRecruitmentMis({
+    now: today,
+    candidates: [candidate],
+    cvShares: [{
+      id: 'later-share', company: 'Acme', role: 'Engineer', candidateName: 'Jordan Lee',
+      email: 'jordan@example.test', recruiter: 'Asha', sharedAt: '2026-03-11'
+    }],
+    filters: range
+  });
+  assert.equal(laterShare.summary.shortlisted, 1);
+  assert.equal(laterShare.dataQuality.milestonesWithoutCvShare, 1);
+});
+
 test('recruiter filtering preserves the first activity attribution when an application has duplicates', () => {
   const records = {
     now: today,
@@ -218,18 +278,26 @@ test('CV targets follow the weekday and Saturday schedule for weekly and monthly
   assert.deepEqual(
     ['2026-10-03', '2026-10-10', '2026-10-17', '2026-10-24', '2026-10-31', '2026-10-04']
       .map(date => monthly.cvTargetsByDate[date]),
-    [2, 0, 2, 0, 4, 0]
+    [2, 0, 2, 0, 2, 0]
   );
-  assert.equal(monthly.rows.find(row => row.recruiter === 'Asha').cvTarget, 96);
-  assert.equal(monthly.summary.cvTarget, 192);
+  assert.equal(monthly.rows.find(row => row.recruiter === 'Asha').cvTarget, 94);
+  assert.equal(monthly.summary.cvTarget, 188);
 
   const weekly = buildRecruitmentMis({
     now: today,
     recruiters: [{ name: 'Asha' }],
     filters: { startDate: '2026-10-26', endDate: '2026-10-31', excludeSunday: true }
   });
-  assert.equal(weekly.rows[0].cvTarget, 24);
-  assert.equal(weekly.summary.cvTarget, 24);
+  assert.equal(weekly.rows[0].cvTarget, 22);
+  assert.equal(weekly.summary.cvTarget, 22);
+
+  const singleDay = buildRecruitmentMis({
+    now: today,
+    recruiters: [{ name: 'Asha' }],
+    filters: { startDate: '2026-10-26', endDate: '2026-10-31', date: '2026-10-28', excludeSunday: true }
+  });
+  assert.deepEqual(singleDay.cvTargetsByDate, { '2026-10-28': 4 });
+  assert.equal(singleDay.summary.cvTarget, 4);
 });
 
 test('excludes import artifacts from recruiter rows without losing attributed activity', () => {

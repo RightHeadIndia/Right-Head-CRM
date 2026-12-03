@@ -95,6 +95,9 @@ test('candidate pipeline supports validation, updates, and deletion', async () =
   const updated = await call('PUT', `/api/candidates/${created.json.id}`, { stage: 'Interview', notes: 'Interview scheduled' });
   assert.equal(updated.status, 200);
   assert.equal(updated.json.stage, 'Interview');
+  const legacyJoined = await call('PUT', `/api/candidates/${created.json.id}`, { stage: 'Joining' });
+  assert.equal(legacyJoined.status, 200);
+  assert.equal(legacyJoined.json.stage, 'Joined');
   assert.equal((await call('PUT', `/api/candidates/${created.json.id}`, { stage: 'Unknown' })).status, 400);
   assert.equal((await call('GET', '/api/candidates')).json[0].id, created.json.id);
   assert.equal((await call('DELETE', `/api/candidates/${created.json.id}`)).status, 200);
@@ -243,10 +246,16 @@ test('Recruitment Tracker filters dated activity, saves targets, and exports wee
   assert.equal(tracker.rows[0].cvTarget, Object.values(tracker.cvTargetsByDate).reduce((total, target) => total + target, 0));
   assert.notEqual(tracker.rows[0].cvTarget, tracker.rows[0].weeklyCvTarget, 'automatic schedule targets are independent of legacy manual targets');
   const actualCompletionDay = await call('GET', `/api/ta-recruitment-tracker?${new URLSearchParams({
-    startDate: dateKey(2), endDate: dateKey(2), recruiter, company: application.company
+    startDate: dateKey(0), endDate: dateKey(5), date: dateKey(2), recruiter, company: application.company
   })}`);
   assert.equal(actualCompletionDay.json.summary.interviewsConducted, 1);
+  assert.equal(actualCompletionDay.json.summary.cvShared, 0);
+  assert.equal(actualCompletionDay.json.filters.date, dateKey(2), 'the global date filter intersects the tracker week');
+  assert.deepEqual(Object.keys(actualCompletionDay.json.cvTargetsByDate), [dateKey(2)]);
   assert.equal((await call('GET', '/api/ta-recruitment-tracker?startDate=2026-02-31&endDate=2026-03-01')).status, 400);
+  assert.equal((await call('GET', `/api/ta-recruitment-tracker?${new URLSearchParams({
+    startDate: dateKey(0), endDate: dateKey(5), year: '20'
+  })}`)).status, 400, 'global date filters are validated by the tracker endpoint');
 
   const XLSX = require('xlsx');
   const weeklyExport = await fetch(`${base}/api/ta-export.xlsx?report=tracker&view=weekly&${filters}`, { headers: { cookie } });

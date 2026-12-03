@@ -71,8 +71,8 @@
   <section class="tracker-view" id="joinedView" hidden>
     <section class="candidate-panel">
       <div class="panel-heading"><div><h2>Offered / Joined Tracker</h2><p>Candidates who have received an offer or joined the company.</p></div><div class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="joined" placeholder="Search offered or joined candidates" aria-label="Search offered or joined candidates"></label><button class="secondary-button" type="button" data-tracker-import="joined">Upload offered / joined</button><button class="secondary-button" type="button" data-export>Excel export</button></div></div>
-      <div id="joinedSectionMetrics" class="mis-metrics section-summary-metrics" aria-label="Offer and joining summary"></div>
-      <div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-select-all aria-label="Select all offered or joined candidates"></th><th>TA Name</th><th>Month</th><th>Company</th><th>Profile</th><th>Candidate</th><th>Status</th><th>Joining date</th><th>Remarks</th><th></th></tr></thead><tbody id="joinedRows"></tbody></table><div id="joinedEmpty" class="empty-state compact" hidden><strong>No offered or joined candidates yet</strong><p>Change a candidate status to Offered, Joining, or Joined to see them here.</p></div></div>
+      <div id="joinedSectionMetrics" class="mis-metrics section-summary-metrics" aria-label="Offer and joined summary"></div>
+      <div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-select-all aria-label="Select all offered or joined candidates"></th><th>TA Name</th><th>Month</th><th>Company</th><th>Profile</th><th>Candidate</th><th>Status</th><th>Joining date</th><th>Remarks</th><th></th></tr></thead><tbody id="joinedRows"></tbody></table><div id="joinedEmpty" class="empty-state compact" hidden><strong>No offered or joined candidates yet</strong><p>Change a candidate status to Offered or Joined to see them here.</p></div></div>
     </section>
   </section>
   <section class="tracker-view" id="weeklyView" hidden>
@@ -102,7 +102,7 @@
       </div>
       <div id="trackerMessage" class="weekly-message" role="status" hidden></div>
       <p id="trackerDataQuality" class="mis-data-quality" role="status"></p>
-      <p class="tracker-definition-note">CV sharing target per recruiter: 4 on weekdays and 5th/6th Saturdays, 2 on 1st/3rd Saturdays, and 0 on Sundays and 2nd/4th Saturdays. Actuals use activity dates; Sundays are excluded from totals.</p>
+      <p class="tracker-definition-note">CV sharing target per recruiter: 4 on weekdays; 2 on 1st/3rd/5th Saturdays; and 0 on 2nd/4th/6th Saturdays and Sundays. Actuals use activity dates; Sundays are excluded from totals.</p>
       <div id="trackerMetrics" class="mis-metrics tracker-metrics" aria-label="Recruitment tracker summary"></div>
       <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>Interviews Conducted</th><th>Shortlisted</th><th>Selected / Offered</th><th>Joined</th><th>Rejected</th></tr></thead><tbody id="trackerRows"></tbody><tfoot id="trackerTotals"></tfoot></table><div id="trackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
       <details id="weeklyBreakdown" class="tracker-breakdown">

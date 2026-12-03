@@ -1,4 +1,4 @@
-const STAGES = ['Screening', 'Shortlisted', 'Interview', 'Offer', 'Joining', 'Joined', 'Rejected', 'Withdrawn', 'Dropped', 'Blacklisted'];
+const STAGES = ['Screening', 'Shortlisted', 'Interview', 'Offer', 'Joined', 'Rejected', 'Withdrawn', 'Dropped', 'Blacklisted'];
 const stageLabel = stage => stage === 'Offer' ? 'Offered' : stage;
 const $ = selector => document.querySelector(selector);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -139,6 +139,12 @@ function recruitmentMisQuery(report = false) {
     if (value) params.set(field, value);
   }
   return params.toString();
+}
+function addGlobalRecruitmentFilters(params) {
+  for (const [field, selector] of [['date', '#filterDate'], ['month', '#filterMonth'], ['year', '#filterYear']]) {
+    const value = $(selector)?.value || '';
+    if (value) params.set(field, value);
+  }
 }
 function renderSectionMetrics(selector, metrics) {
   const root = $(selector);
@@ -705,9 +711,9 @@ function persistDateFilters() {
   } else if ((id === 'filterMonth' || id === 'filterYear') && (id === 'filterYear' || $('#filterMonth').value)) {
     $('#filterDate').value = '';
   }
-  cvSharePage = 0; persistDateFilters(); render(); renderWeekly(); loadRecruitmentMis();
+  cvSharePage = 0; persistDateFilters(); render(); renderWeekly(); loadRecruitmentMis(); loadRecruitmentTracker();
 }));
-$('#clearDateFilters').addEventListener('click', () => { $('#filterMonth').value = ''; $('#filterDate').value = ''; $('#filterYear').value = ''; $('#recruiterFilter').value = ''; $('#dateSort').value = 'newest'; cvSharePage = 0; persistDateFilters(); render(); renderWeekly(); loadRecruitmentMis(); });
+$('#clearDateFilters').addEventListener('click', () => { $('#filterMonth').value = ''; $('#filterDate').value = ''; $('#filterYear').value = ''; $('#recruiterFilter').value = ''; $('#dateSort').value = 'newest'; cvSharePage = 0; persistDateFilters(); render(); renderWeekly(); loadRecruitmentMis(); loadRecruitmentTracker(); });
 $('#closeDialog').addEventListener('click', () => $('#candidateDialog').close());
 $('#cancelDialog').addEventListener('click', () => $('#candidateDialog').close());
 $('#logout').addEventListener('click', async () => {
@@ -806,8 +812,8 @@ function renderRecruiterWeekly(recruiters) {
         const index = days.findIndex(item => item.included && item.key === normalizedDateKey(event.at || event.date));
         if (index < 0 || !sameRecruiter(event.recruiter || candidate.recruiter, recruiter)) return;
         if (event.stage === 'Shortlisted') { metrics[index].shortlisted.add(candidate.id); periodCandidates.shortlisted.add(candidate.id); }
-        if (event.stage === 'Offer') { metrics[index].offers.add(candidate.id); periodCandidates.offers.add(candidate.id); }
-        if (['Joining', 'Joined'].includes(event.stage)) { metrics[index].joins.add(candidate.id); periodCandidates.joins.add(candidate.id); }
+        if (['Offer', 'Selected'].includes(event.stage)) { metrics[index].offers.add(candidate.id); periodCandidates.offers.add(candidate.id); }
+        if (event.stage === 'Joined') { metrics[index].joins.add(candidate.id); periodCandidates.joins.add(candidate.id); }
         if (event.stage === 'Rejected') { metrics[index].rejected.add(candidate.id); periodCandidates.rejected.add(candidate.id); }
       });
       const legacy = candidate.interviewDate || candidate.interviewMode || candidate.interviewStatus || candidate.company || candidate.role
@@ -882,8 +888,8 @@ function renderRecruiterMonthly(recruiters) {
         const date = normalizedDateKey(event.at || event.date);
         if (sameRecruiter(event.recruiter || candidate.recruiter) !== sameRecruiter(recruiter.name) || !date.startsWith(`${monthKey}-`)) return;
         if (event.stage === 'Shortlisted') report.shortlisted.add(candidate.id || candidate.name);
-        if (event.stage === 'Offer') report.offers.add(candidate.id || candidate.name);
-        if (['Joining', 'Joined'].includes(event.stage)) report.joins.add(candidate.id || candidate.name);
+        if (['Offer', 'Selected'].includes(event.stage)) report.offers.add(candidate.id || candidate.name);
+        if (event.stage === 'Joined') report.joins.add(candidate.id || candidate.name);
         if (event.stage === 'Rejected') report.rejected.add(candidate.id || candidate.name);
       });
       const legacy = candidate.interviewDate || candidate.interviewMode || candidate.interviewStatus || candidate.company || candidate.role
@@ -917,8 +923,8 @@ function renderRecruiterMonthly(recruiters) {
         if (index < 0 || sameRecruiter(event.recruiter || candidate.recruiter) !== sameRecruiter(recruiter.name)) return;
         const id = candidate.id || candidate.name;
         if (event.stage === 'Shortlisted') rows[index].shortlisted.add(id);
-        if (event.stage === 'Offer') rows[index].offers.add(id);
-        if (['Joining', 'Joined'].includes(event.stage)) rows[index].joins.add(id);
+        if (['Offer', 'Selected'].includes(event.stage)) rows[index].offers.add(id);
+        if (event.stage === 'Joined') rows[index].joins.add(id);
         if (event.stage === 'Rejected') rows[index].rejected.add(id);
       });
       const legacy = candidate.interviewDate || candidate.interviewMode || candidate.interviewStatus || candidate.company || candidate.role
@@ -990,8 +996,8 @@ function renderRecruiterAnalytics() {
       // events when the candidate has since moved to another stage.
       const currentStage = String(candidate.stage || '').trim();
       if (event.stage === 'Shortlisted' && currentStage === 'Shortlisted') row.shortlisted.add(candidate.id);
-      if (['Offer', 'Joining', 'Joined'].includes(event.stage)
-          && (['Offer', 'Joining', 'Joined'].includes(currentStage) || (event.stage === 'Offer' && explicitOffer && !['Rejected', 'Blacklisted', 'Withdrawn'].includes(currentStage)))) row.selected.add(candidate.id);
+      if (['Offer', 'Selected', 'Joined'].includes(event.stage)
+          && (['Offer', 'Joined'].includes(currentStage) || (['Offer', 'Selected'].includes(event.stage) && explicitOffer && !['Rejected', 'Blacklisted', 'Withdrawn'].includes(currentStage)))) row.selected.add(candidate.id);
       if (event.stage === 'Rejected' && currentStage === 'Rejected') row.rejected.add(candidate.id);
     }
     const legacyInterview = candidate.interviewDate || candidate.interviewMode || candidate.interviewStatus || candidate.company || candidate.role
@@ -1070,19 +1076,15 @@ function renderTrackers() {
   $('#offerRows').innerHTML = offerCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td>${td(c.recruiter)}${td(c.month || c.doj?.slice(0, 7) || c.createdAt?.slice(0, 7))}${td(c.company)}${td(c.role)}${td(c.name)}<td>${stageSelect(c)}</td>${td(c.finalCall)}${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
   $('#offerEmpty').hidden = offerCandidates.length > 0;
   const joinedQuery = trackerSearch('joined');
-  const joinedCandidates = [...new Map(candidates.filter(c => (
-    ['Offer', 'Joining', 'Joined'].includes(c.stage) ||
-    (c.imported && ['Joined Offered', 'Shortlisted Offered'].includes(c.source) && !['Rejected', 'Blacklisted', 'Withdrawn'].includes(c.stage))
-  ) && dateFilterMatch(offerDate(c)) && candidateMatchesRecruiter(c) && candidateMatch(c, joinedQuery)).map(c => [c.id, c])).values()];
+  const joinedCandidates = candidates.filter(c => ['Offer', 'Joined'].includes(c.stage)
+    && dateFilterMatch(offerDate(c)) && candidateMatchesRecruiter(c) && candidateMatch(c, joinedQuery));
   joinedCandidates.sort((a, b) => compareDates(offerDate(a), offerDate(b)));
   const offerStageCount = joinedCandidates.filter(candidate => candidate.stage === 'Offer').length;
-  const joiningStageCount = joinedCandidates.filter(candidate => candidate.stage === 'Joining').length;
   const joinedStageCount = joinedCandidates.filter(candidate => candidate.stage === 'Joined').length;
   renderSectionMetrics('#joinedSectionMetrics', [
     ['Offered', offerStageCount],
-    ['Joining', joiningStageCount],
     ['Joined', joinedStageCount],
-    ['Missing joining date', joinedCandidates.filter(candidate => ['Offer', 'Joining'].includes(candidate.stage) && !normalizedDateKey(candidate.doj)).length]
+    ['Missing joining date', joinedCandidates.filter(candidate => candidate.stage === 'Offer' && !normalizedDateKey(candidate.doj)).length]
   ]);
   $('#joinedRows').innerHTML = joinedCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td>${td(c.recruiter)}${td(c.month || c.doj?.slice(0, 7) || c.createdAt?.slice(0, 7))}${td(c.company)}${td(c.role)}${td(c.name)}<td>${stageSelect(c)}</td>${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
   $('#joinedEmpty').hidden = joinedCandidates.length > 0;
@@ -1171,9 +1173,11 @@ function candidateEvents(candidate) {
     const text = outcome.join(' ').toLocaleLowerCase();
     const stage = /reject|declin|not selected|not shortlisted|not joined/.test(text) ? 'Rejected'
       : /join|hired/.test(text) ? 'Joined'
-      : /offer|offered|selected/.test(text) ? 'Offer'
+      : /\boffer(?:ed|s)?\b/.test(text) ? 'Offer'
+      : /\bselected\b/.test(text) ? 'Selected'
       : /short.?list/.test(text) ? 'Shortlisted' : '';
     const stageDate = stage === 'Shortlisted' ? interview.shortlistedDate
+      : stage === 'Selected' ? interview.selectedDate
       : stage === 'Offer' ? interview.offeredDate
       : stage === 'Joined' ? interview.doj
       : interview.rejectedDate;
@@ -1184,8 +1188,9 @@ function candidateEvents(candidate) {
   }
   const datedStages = [
     { stage: 'Shortlisted', date: candidate.shortlistedDate },
+    { stage: 'Selected', date: candidate.selectedDate },
     { stage: 'Offer', date: candidate.offeredDate },
-    { stage: candidate.stage === 'Joined' ? 'Joined' : 'Joining', date: candidate.doj },
+    { stage: 'Joined', date: candidate.stage === 'Joined' ? candidate.doj : '' },
     { stage: 'Rejected', date: candidate.rejectedDate }
   ];
   for (const item of datedStages) {
@@ -1295,9 +1300,12 @@ function renderWeekly() { renderRecruitmentTracker(); }
 async function loadRecruitmentTracker() {
   if (!$('#trackerRows')) return;
   const sequence = ++trackerRefreshSequence, range = currentTrackerRange(), params = new URLSearchParams(range);
-  const recruiter = talentSession?.role === 'recruiter' ? talentSession.recruiter?.name : $('#trackerRecruiterFilter').value;
+  const recruiter = talentSession?.role === 'recruiter'
+    ? talentSession.recruiter?.name
+    : $('#trackerRecruiterFilter').value || $('#recruiterFilter').value;
   if (recruiter) params.set('recruiter', recruiter);
   if ($('#trackerCompanyFilter').value) params.set('company', $('#trackerCompanyFilter').value);
+  addGlobalRecruitmentFilters(params);
   $('#trackerMessage').hidden = true;
   try {
     const report = await api(`/ta-recruitment-tracker?${params}`);
@@ -1868,6 +1876,10 @@ $('#exportTracker').addEventListener('click', () => {
   if (talentSession?.role === 'recruiter') params.set('recruiter', talentSession.recruiter?.name || '');
   else if ($('#trackerRecruiterFilter').value) params.set('recruiter', $('#trackerRecruiterFilter').value);
   if ($('#trackerCompanyFilter').value) params.set('company', $('#trackerCompanyFilter').value);
+  if (talentSession?.role !== 'recruiter' && !$('#trackerRecruiterFilter').value && $('#recruiterFilter').value) {
+    params.set('recruiter', $('#recruiterFilter').value);
+  }
+  addGlobalRecruitmentFilters(params);
   location.href = `/api/ta-export.xlsx?${params}`;
 });
 document.querySelectorAll('[data-close-import]').forEach(button => button.addEventListener('click', () => $('#trackerImportDialog').close()));

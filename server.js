@@ -356,8 +356,8 @@ app.post('/api/health-assessments', asyncRoute(async (req, res) => {
 }));
 
 const STAGES = ['new', 'contacted', 'replied', 'onboarded', 'rejected'];
-const CANDIDATE_STAGES = ['Screening', 'Interview', 'Shortlisted', 'Offer', 'Joining', 'Joined', 'Rejected', 'Blacklisted', 'Withdrawn', 'Dropped'];
-const LEGACY_CANDIDATE_STAGES = { Unspecified: 'Screening', Applied: 'Screening', Hired: 'Joining' };
+const CANDIDATE_STAGES = ['Screening', 'Interview', 'Shortlisted', 'Offer', 'Joined', 'Rejected', 'Blacklisted', 'Withdrawn', 'Dropped'];
+const LEGACY_CANDIDATE_STAGES = { Unspecified: 'Screening', Applied: 'Screening', Hired: 'Joined', Joining: 'Joined' };
 function candidateImportStage(stage) {
   const value = String(stage || '').trim(), key = value.toLocaleLowerCase();
   const exact = CANDIDATE_STAGES.find(item => item.toLocaleLowerCase() === key);
@@ -367,7 +367,7 @@ function candidateImportStage(stage) {
   if (/withdraw/.test(key)) return 'Withdrawn';
   if (/drop/.test(key)) return 'Dropped';
   if (/reject|declin|not selected|not offered|not shortlisted|not joined/.test(key)) return 'Rejected';
-  if (/join|hired/.test(key)) return 'Joining';
+  if (/join|hired/.test(key)) return 'Joined';
   if (/offer|offered|selected/.test(key)) return 'Offer';
   if (/short.?list/.test(key)) return 'Shortlisted';
   if (/interview/.test(key)) return 'Interview';
@@ -480,12 +480,18 @@ function cleanCandidateInput(value, partial = false) {
   if (clean.email && !EMAIL_PATTERN.test(clean.email)) return { error: 'email is not valid' };
   if (clean.interviewCompletedAt && !validDateOnly(clean.interviewCompletedAt)) return { error: 'Choose a valid interview completion date.' };
   if (value.stage !== undefined) {
-    if (!CANDIDATE_STAGES.includes(value.stage)) return { error: 'stage is not valid' };
-    clean.stage = value.stage;
+    const stage = LEGACY_CANDIDATE_STAGES[value.stage] || value.stage;
+    if (!CANDIDATE_STAGES.includes(stage)) return { error: 'stage is not valid' };
+    clean.stage = stage;
   }
   if (value.statusHistory !== undefined) {
     if (!Array.isArray(value.statusHistory) || value.statusHistory.length > 100) return { error: 'status history is not valid' };
-    clean.statusHistory = value.statusHistory.filter(entry => entry && CANDIDATE_STAGES.includes(entry.stage) && typeof entry.at === 'string').map(entry => ({ stage: entry.stage, at: entry.at, ...(typeof entry.recruiter === 'string' && entry.recruiter.trim() ? { recruiter: entry.recruiter.trim().slice(0, 200) } : {}), ...(typeof entry.company === 'string' && entry.company.trim() ? { company: entry.company.trim().slice(0, 200) } : {}) }));
+    clean.statusHistory = value.statusHistory.flatMap(entry => {
+      const stage = entry && (LEGACY_CANDIDATE_STAGES[entry.stage] || entry.stage);
+      return entry && CANDIDATE_STAGES.includes(stage) && typeof entry.at === 'string'
+        ? [{ stage, at: entry.at, ...(typeof entry.recruiter === 'string' && entry.recruiter.trim() ? { recruiter: entry.recruiter.trim().slice(0, 200) } : {}), ...(typeof entry.company === 'string' && entry.company.trim() ? { company: entry.company.trim().slice(0, 200) } : {}) }]
+        : [];
+    });
   }
   if (value.imported !== undefined) clean.imported = Boolean(value.imported);
   if (value.interviews !== undefined) {
@@ -647,6 +653,7 @@ app.get('/api/candidates', asyncRoute(async (req, res) => {
     if (LEGACY_CANDIDATE_STAGES[candidate.stage]) { candidate.stage = LEGACY_CANDIDATE_STAGES[candidate.stage]; migrated = true; }
     for (const event of candidate.statusHistory || []) if (LEGACY_CANDIDATE_STAGES[event.stage]) { event.stage = LEGACY_CANDIDATE_STAGES[event.stage]; migrated = true; }
   }
+  if (migrated) { save(db); await flush(database); }
   const visible = account ? candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : candidates;
   res.json(visible.slice().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))));
 }));
@@ -686,7 +693,7 @@ app.post('/api/candidates/import', asyncRoute(async (req, res) => {
       { stage: 'Shortlisted', at: interview.shortlistedDate },
       { stage: 'Selected', at: interview.selectedDate },
       { stage: 'Offer', at: interview.offeredDate },
-      { stage: 'Joining', at: interview.doj },
+      { stage: 'Joined', at: interview.doj },
       { stage: 'Rejected', at: interview.rejectedDate }
     ];
     record.statusHistory ||= [];
@@ -1129,9 +1136,11 @@ function recruitmentTrackerFilters(query) {
   };
   if (!validDate(startDate) || !validDate(endDate)) return { error: 'Choose a valid start and end date for the Recruitment Tracker.' };
   if (startDate > endDate) return { error: 'The Recruitment Tracker end date must be on or after its start date.' };
+  const globalFilters = recruitmentMisFilters(query);
+  if (globalFilters.error) return globalFilters;
   return {
     filters: talentMisFiltersFrom({
-      startDate, endDate, company: query.company, recruiter: query.recruiter, excludeSunday: true
+      ...globalFilters.filters, startDate, endDate, excludeSunday: true
     })
   };
 }
@@ -1219,7 +1228,7 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       ['Date range', `${filters.startDate} to ${filters.endDate}`],
       ['Company', filters.company || 'All companies'],
       ['Recruiter', filters.recruiter || 'All recruiters'],
-      ['CV target schedule', '4 weekdays and 5th/6th Saturdays; 2 on 1st/3rd Saturdays; 0 on Sundays and 2nd/4th Saturdays'],
+      ['CV target schedule', '4 on weekdays; 2 on 1st/3rd/5th Saturdays; 0 on 2nd/4th/6th Saturdays and Sundays'],
       ['Reporting days', 'Monday to Saturday; Sundays excluded from activity totals'],
       [],
       ['Metric', 'Total'],
@@ -1364,6 +1373,7 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
     db.weeklyReports = db.weeklyReports.filter(report => String(report.recruiter || '').toLowerCase() === account.name.toLowerCase());
   }
   const candidates = db.candidates;
+  const stageOf = candidate => LEGACY_CANDIDATE_STAGES[candidate.stage] || candidate.stage;
   const formatInterviewDate = value => {
     const match = dateOnly(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!match) return String(value || '');
@@ -1395,13 +1405,13 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
   const interviewRows = candidates.flatMap(c => (c.interviews?.length ? c.interviews : [{ date: c.interviewDate, company: c.company, role: c.role, recruiter: c.recruiter, mode: c.interviewMode, time: c.interviewTime, candidateStatus: c.interviewStatus || c.stage, clientStatus: c.clientStatus, email: c.email, phone: c.phone, contactDetails: c.contactDetails, remarks: c.remarks || c.feedback }]).map(i => ({
     Candidate: c.name || '', Recruiter: i.recruiter || c.recruiter || '', 'Interview Date': formatInterviewDate(i.date || c.interviewDate),
     Company: i.company || c.company || '', Profile: i.role || c.role || '', Mode: i.mode || c.interviewMode || '',
-    Time: interviewTime(i.time || c.interviewTime), 'Candidate Status': i.candidateStatus || c.interviewStatus || c.stage || '',
+    Time: interviewTime(i.time || c.interviewTime), 'Candidate Status': i.candidateStatus || c.interviewStatus || stageOf(c) || '',
     'Client Status': i.clientStatus || c.clientStatus || '',
     'Contact Details': interviewContact(i, c),
     Remarks: i.remarks || c.remarks || c.feedback || ''
   })));
-  const offerRows = candidates.filter(c => ['Shortlisted', 'Offer', 'Joining'].includes(c.stage)).map(c => ({ 'TA Name': c.recruiter || '', Month: c.month || (c.doj ? c.doj.slice(0, 7) : weekStart.slice(0, 7)), Company: c.company || '', Profile: c.role || '', Candidate: c.name, Status: c.stage, 'Final Call': c.finalCall || '', 'Joining Date': c.doj || '', Remarks: c.remarks || '' }));
-  const joinedRows = candidates.filter(c => ['Joined', 'Joining'].includes(c.stage)).map(c => ({ 'TA Name': c.recruiter || '', Month: c.month || (c.doj ? c.doj.slice(0, 7) : weekStart.slice(0, 7)), Company: c.company || '', Profile: c.role || '', Candidate: c.name, Status: c.stage, 'Joining Date': c.doj || '', Remarks: c.remarks || '' }));
+  const offerRows = candidates.filter(c => ['Shortlisted', 'Offer'].includes(stageOf(c))).map(c => ({ 'TA Name': c.recruiter || '', Month: c.month || (c.doj ? c.doj.slice(0, 7) : weekStart.slice(0, 7)), Company: c.company || '', Profile: c.role || '', Candidate: c.name, Status: stageOf(c), 'Final Call': c.finalCall || '', 'Joining Date': c.doj || '', Remarks: c.remarks || '' }));
+  const joinedRows = candidates.filter(c => stageOf(c) === 'Joined').map(c => ({ 'TA Name': c.recruiter || '', Month: c.month || (c.doj ? c.doj.slice(0, 7) : weekStart.slice(0, 7)), Company: c.company || '', Profile: c.role || '', Candidate: c.name, Status: 'Joined', 'Joining Date': c.doj || '', Remarks: c.remarks || '' }));
   const cvShareRows = (db.taCvShares || []).map(share => ({ 'Share Date': share.sharedAt || '', Recruiter: share.recruiter || '', 'Share Status / Time': share.shareStatus || '', Company: share.company || '', Profile: share.role || '', Candidate: share.candidateName || '', Designation: share.designation || '', Location: share.location || '', 'Work Location': share.workLocation || '', Experience: share.experience || '', 'Current Company': share.currentCompany || '', 'Current CTC': share.currentCtc || '', 'Expected CTC': share.expectedCtc || '', 'Notice Period': share.noticePeriod || '', Remarks: share.remarks || '', Phone: share.phone || '', Email: share.email || '', 'CV Stage': share.cvStage || '' }));
   const reports = db.weeklyReports.filter(r => r.weekStart === weekStart);
   const weeklyRows = [];
@@ -1412,11 +1422,11 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
         const date = new Date(`${weekStart}T00:00:00Z`); date.setUTCDate(date.getUTCDate() + offset);
         const day = TA_DAYS[offset], dayKey = date.toISOString().slice(0, 10);
         const count = metric === TA_METRICS[0] ? (db.taCvShares || []).filter(share => String(share.recruiter || '').toLowerCase() === recruiter.toLowerCase() && String(share.sharedAt || '').slice(0, 10) === dayKey).length : candidates.filter(c => {
-          const stage = metric === TA_METRICS[1] ? 'Shortlisted' : metric === TA_METRICS[2] ? 'Offer' : 'Joining';
-          return (c.statusHistory || []).some(h => String(h.recruiter || c.recruiter || '').toLowerCase() === recruiter.toLowerCase() && h.at.slice(0, 10) === dayKey && h.stage === stage);
+          const stage = metric === TA_METRICS[1] ? 'Shortlisted' : metric === TA_METRICS[2] ? 'Offer' : 'Joined';
+          return (c.statusHistory || []).some(h => String(h.recruiter || c.recruiter || '').toLowerCase() === recruiter.toLowerCase() && h.at.slice(0, 10) === dayKey && (LEGACY_CANDIDATE_STAGES[h.stage] || h.stage) === stage);
         }).length;
         const manual = reports.find(r => r.recruiter === recruiter)?.manual?.[metric]?.[day] || {};
-        row[`${day} Count/Names`] = metric === TA_METRICS[3] ? candidates.filter(c => (c.statusHistory || []).some(h => String(h.recruiter || c.recruiter || '').toLowerCase() === recruiter.toLowerCase() && h.at.slice(0, 10) === dayKey && h.stage === 'Joining')).map(c => c.name).join(', ') : count;
+        row[`${day} Count/Names`] = metric === TA_METRICS[3] ? candidates.filter(c => (c.statusHistory || []).some(h => String(h.recruiter || c.recruiter || '').toLowerCase() === recruiter.toLowerCase() && h.at.slice(0, 10) === dayKey && (LEGACY_CANDIDATE_STAGES[h.stage] || h.stage) === 'Joined')).map(c => c.name).join(', ') : count;
         row[`${day} Target`] = manual.target ?? (metric === TA_METRICS[0] ? 4 : undefined);
         row[`${day} Achievement`] = manual.achievement;
         if (metric === TA_METRICS[0]) row[`${day} Target Ratio`] = Number(row[`${day} Target`]) > 0 ? `${Math.round(count / Number(row[`${day} Target`]) * 100)}%` : '';
