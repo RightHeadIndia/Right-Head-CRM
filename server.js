@@ -10,6 +10,7 @@ const { openDatabase: openSQLiteDatabase, readDatabase: readSQLiteDatabase, writ
 const { openDatabase: openPostgresDatabase, readDatabase: readPostgresDatabase, readFreshDatabase: readFreshPostgresDatabase, writeDatabase: writePostgresDatabase, readRecord: readPostgresRecord, updateRecords: updatePostgresRecords, flush, closeDatabase, tryAdvisoryLock } = require('./lib/database-postgres');
 const { waitForPostgresWrites } = require('./lib/postgres-response-barrier');
 const { importWorkbook: importHistoricalWorkbook, rebuildWorkbook: rebuildHistoricalWorkbook, dateOnly } = require('./lib/talent-history-import');
+const { buildRecruitmentMis, filtersFrom: talentMisFiltersFrom, calendarWeeks } = require('./lib/talent-mis');
 
 const PORT = process.env.PORT || 3000;
 const APP_PASSWORD = process.env.APP_PASSWORD || '';
@@ -175,7 +176,7 @@ function recruiterOnly(req, res, db) {
 function productForPath(pathname) {
   return ['/talent.html', '/talent.css', '/talent.js', '/recruit-iq.html', '/recruit-iq.js'].includes(pathname) || pathname === '/api/recruit-iq' || pathname.startsWith('/api/recruit-iq/') ||
     pathname === '/api/candidates' || pathname.startsWith('/api/candidates/') ||
-    pathname === '/api/ta-weekly' || pathname.startsWith('/api/ta-weekly/') || pathname === '/api/ta-recruiters' || pathname.startsWith('/api/ta-recruiters/') || pathname === '/api/ta-export.xlsx' || pathname === '/api/ta-imports' || pathname.startsWith('/api/ta-imports/') || pathname === '/api/ta-cv-shares' || pathname.startsWith('/api/ta-cv-shares/')
+    pathname === '/api/ta-weekly' || pathname.startsWith('/api/ta-weekly/') || pathname === '/api/ta-recruiters' || pathname.startsWith('/api/ta-recruiters/') || pathname === '/api/ta-mis' || pathname === '/api/ta-recruitment-tracker' || pathname === '/api/ta-export.xlsx' || pathname === '/api/ta-imports' || pathname.startsWith('/api/ta-imports/') || pathname === '/api/ta-cv-shares' || pathname.startsWith('/api/ta-cv-shares/')
     ? 'talent'
     : 'crm';
 }
@@ -287,8 +288,8 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // Keep the existing route modules' load/save interface while persisting every
 // collection in SQLite transactions. The database module imports db.json once.
-const load = () => readDatabase(database);
-const loadFresh = collections => usingPostgres ? readFreshPostgresDatabase(database, collections) : Promise.resolve(load());
+const load = collections => readDatabase(database, collections);
+const loadFresh = collections => usingPostgres ? readFreshPostgresDatabase(database, collections) : Promise.resolve(load(collections));
 const save = db => writeDatabase(database, db);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const now = () => new Date().toISOString();
@@ -329,7 +330,7 @@ app.post('/api/health-assessments', asyncRoute(async (req, res) => {
     answers, sections: sections.map((name, index) => ({ name, score: scores[index] })), overall,
     status, summary, recommendations
   };
-  const db = load();
+  const db = load(['settings', 'healthAssessments']);
   db.healthAssessments.push(record);
   save(db);
   window.count++;
@@ -355,7 +356,7 @@ app.post('/api/health-assessments', asyncRoute(async (req, res) => {
 }));
 
 const STAGES = ['new', 'contacted', 'replied', 'onboarded', 'rejected'];
-const CANDIDATE_STAGES = ['Screening', 'Interview', 'Shortlisted', 'Offer', 'Joining', 'Joined', 'Rejected', 'Blacklisted', 'Withdrawn'];
+const CANDIDATE_STAGES = ['Screening', 'Interview', 'Shortlisted', 'Offer', 'Joining', 'Joined', 'Rejected', 'Blacklisted', 'Withdrawn', 'Dropped'];
 const LEGACY_CANDIDATE_STAGES = { Unspecified: 'Screening', Applied: 'Screening', Hired: 'Joining' };
 function candidateImportStage(stage) {
   const value = String(stage || '').trim(), key = value.toLocaleLowerCase();
@@ -363,7 +364,9 @@ function candidateImportStage(stage) {
   if (exact) return exact;
   if (LEGACY_CANDIDATE_STAGES[value]) return LEGACY_CANDIDATE_STAGES[value];
   if (/black.?list/.test(key)) return 'Blacklisted';
-  if (/reject|declin|not selected|not offered|not shortlisted|not joined|withdrawn/.test(key)) return 'Rejected';
+  if (/withdraw/.test(key)) return 'Withdrawn';
+  if (/drop/.test(key)) return 'Dropped';
+  if (/reject|declin|not selected|not offered|not shortlisted|not joined/.test(key)) return 'Rejected';
   if (/join|hired/.test(key)) return 'Joining';
   if (/offer|offered|selected/.test(key)) return 'Offer';
   if (/short.?list/.test(key)) return 'Shortlisted';
@@ -373,11 +376,16 @@ function candidateImportStage(stage) {
 const CV_SHARE_STAGES = [
   'Shared with client', 'Awaiting feedback', 'Shortlisted for TI', 'Interview scheduled',
   'Interview completed', 'Selected', 'Offer released', 'Joined', 'Not shortlisted',
-  'Rejected', 'On hold', 'Withdrawn'
+  'Rejected', 'On hold', 'Withdrawn', 'Dropped'
 ];
+function validDateOnly(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 function cleanCvShareInput(value, partial = false, validateEmail = true) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: 'CV share data must be an object' };
-  const limits = { sharedAt: 10, recruiter: 200, shareStatus: 250, company: 200, role: 200, candidateName: 200, designation: 200, location: 200, workLocation: 250, experience: 100, currentCompany: 200, currentCtc: 100, expectedCtc: 100, noticePeriod: 120, remarks: 3000, phone: 50, email: 254, cvStage: 80 };
+  const limits = { sharedAt: 10, recruiter: 200, shareStatus: 250, company: 200, role: 200, candidateName: 200, designation: 200, location: 200, workLocation: 250, experience: 100, currentCompany: 200, currentCtc: 100, expectedCtc: 100, noticePeriod: 120, remarks: 3000, phone: 50, email: 254, cvStage: 80, shortlistedAt: 10, selectedAt: 10, offeredAt: 10, joinedAt: 10, rejectedAt: 10 };
   const clean = {};
   for (const [field, max] of Object.entries(limits)) {
     if (value[field] === undefined) continue;
@@ -386,8 +394,11 @@ function cleanCvShareInput(value, partial = false, validateEmail = true) {
   }
   if (!partial && !clean.candidateName) return { error: 'Candidate name is required.' };
   if (validateEmail && clean.email && !EMAIL_PATTERN.test(clean.email)) return { error: 'Email is not valid.' };
-  if (clean.sharedAt && (!/^\d{4}-\d{2}-\d{2}$/.test(clean.sharedAt) || Number.isNaN(new Date(`${clean.sharedAt}T00:00:00Z`).getTime()))) return { error: 'Choose a valid share date.' };
+  if (clean.sharedAt && !validDateOnly(clean.sharedAt)) return { error: 'Choose a valid share date.' };
   if (clean.cvStage && !CV_SHARE_STAGES.includes(clean.cvStage)) return { error: 'Choose a valid CV stage.' };
+  for (const field of ['shortlistedAt', 'selectedAt', 'offeredAt', 'joinedAt', 'rejectedAt']) {
+    if (clean[field] && !validDateOnly(clean[field])) return { error: `Choose a valid ${field.replace(/At$/, '')} date.` };
+  }
   return { clean };
 }
 const CALLS = ['not_called', 'connected', 'no_answer', 'busy', 'callback'];
@@ -456,7 +467,7 @@ function cleanClientInput(value, partial = false) {
 function cleanCandidateInput(value, partial = false) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: 'candidate data must be an object' };
   const clean = {};
-  const fields = { name: 200, role: 200, email: 254, phone: 50, source: 200, notes: 6000, company: 200, recruiter: 200, month: 10, interviewDate: 30, interviewStatus: 100, interviewMode: 100, interviewTime: 100, clientStatus: 200, contactDetails: 500, feedback: 6000, finalCall: 200, doj: 30, remarks: 6000, sharedDate: 30, shortlistedDate: 30, offeredDate: 30, rejectedDate: 30 };
+  const fields = { name: 200, role: 200, email: 254, phone: 50, source: 200, notes: 6000, company: 200, recruiter: 200, month: 10, interviewDate: 30, interviewCompletedAt: 30, interviewStatus: 100, interviewCompletionStatus: 30, interviewMode: 100, interviewTime: 100, clientStatus: 200, contactDetails: 500, feedback: 6000, finalCall: 200, doj: 30, remarks: 6000, sharedDate: 30, shortlistedDate: 30, selectedDate: 30, offeredDate: 30, rejectedDate: 30 };
   for (const [field, max] of Object.entries(fields)) {
     if (value[field] === undefined) continue;
     if (value[field] !== null && typeof value[field] !== 'string') return { error: `${field} must be text` };
@@ -467,23 +478,27 @@ function cleanCandidateInput(value, partial = false) {
   if (clean.name !== undefined && !clean.name) return { error: 'name is required' };
   if (clean.role !== undefined && !clean.role) return { error: 'role is required' };
   if (clean.email && !EMAIL_PATTERN.test(clean.email)) return { error: 'email is not valid' };
+  if (clean.interviewCompletedAt && !validDateOnly(clean.interviewCompletedAt)) return { error: 'Choose a valid interview completion date.' };
   if (value.stage !== undefined) {
     if (!CANDIDATE_STAGES.includes(value.stage)) return { error: 'stage is not valid' };
     clean.stage = value.stage;
   }
   if (value.statusHistory !== undefined) {
     if (!Array.isArray(value.statusHistory) || value.statusHistory.length > 100) return { error: 'status history is not valid' };
-    clean.statusHistory = value.statusHistory.filter(entry => entry && CANDIDATE_STAGES.includes(entry.stage) && typeof entry.at === 'string').map(entry => ({ stage: entry.stage, at: entry.at, ...(typeof entry.recruiter === 'string' && entry.recruiter.trim() ? { recruiter: entry.recruiter.trim().slice(0, 200) } : {}) }));
+    clean.statusHistory = value.statusHistory.filter(entry => entry && CANDIDATE_STAGES.includes(entry.stage) && typeof entry.at === 'string').map(entry => ({ stage: entry.stage, at: entry.at, ...(typeof entry.recruiter === 'string' && entry.recruiter.trim() ? { recruiter: entry.recruiter.trim().slice(0, 200) } : {}), ...(typeof entry.company === 'string' && entry.company.trim() ? { company: entry.company.trim().slice(0, 200) } : {}) }));
   }
   if (value.imported !== undefined) clean.imported = Boolean(value.imported);
   if (value.interviews !== undefined) {
     if (!Array.isArray(value.interviews) || value.interviews.length > 500) return { error: 'interviews must be an array of at most 500 records' };
-    const interviewFields = { date: 30, company: 200, role: 200, recruiter: 200, mode: 100, time: 100, candidateStatus: 200, clientStatus: 200, email: 254, phone: 50, contactDetails: 500, remarks: 6000, sharedDate: 30, shortlistedDate: 30, offeredDate: 30, doj: 30, rejectedDate: 30, finalCall: 200 };
+    const interviewFields = { id: 100, date: 30, completedAt: 30, company: 200, role: 200, recruiter: 200, mode: 100, time: 100, completionStatus: 30, candidateStatus: 200, clientStatus: 200, email: 254, phone: 50, contactDetails: 500, remarks: 6000, sharedDate: 30, shortlistedDate: 30, selectedDate: 30, offeredDate: 30, doj: 30, rejectedDate: 30, finalCall: 200 };
     clean.interviews = value.interviews.map(interview => Object.fromEntries(Object.entries(interviewFields).flatMap(([field, max]) => {
       if (interview?.[field] === undefined || interview[field] === null) return [];
       return [[field, String(interview[field]).trim().slice(0, max)]];
     })));
+    if (clean.interviews.some(interview => interview.completionStatus && !['Scheduled', 'Completed', 'Cancelled', 'No-show'].includes(interview.completionStatus))) return { error: 'Interview completion status must be Scheduled, Completed, Cancelled, or No-show.' };
+    if (clean.interviews.some(interview => interview.completedAt && !validDateOnly(interview.completedAt))) return { error: 'Choose a valid interview completion date.' };
   }
+  if (value.interviewCompletionStatus !== undefined && value.interviewCompletionStatus && !['Scheduled', 'Completed', 'Cancelled', 'No-show'].includes(clean.interviewCompletionStatus)) return { error: 'Interview completion status must be Scheduled, Completed, Cancelled, or No-show.' };
   return { clean };
 }
 function log(db, clientId, type, note, details) {
@@ -648,7 +663,8 @@ app.post('/api/candidates', (req, res) => {
     stage: result.clean.stage || 'Screening',
     createdAt: now(),
     updatedAt: now(),
-    statusHistory: [{ stage: result.clean.stage || 'Screening', at: now(), ...(result.clean.recruiter ? { recruiter: result.clean.recruiter } : {}) }]
+    ...(Array.isArray(result.clean.interviews) ? { interviews: result.clean.interviews.map(interview => ({ ...interview, id: interview.id || uid() })) } : {}),
+    statusHistory: [{ stage: result.clean.stage || 'Screening', at: now(), ...(result.clean.recruiter ? { recruiter: result.clean.recruiter } : {}), ...(result.clean.company ? { company: result.clean.company } : {}) }]
   };
   db.candidates.push(candidate);
   save(db);
@@ -668,14 +684,15 @@ app.post('/api/candidates/import', asyncRoute(async (req, res) => {
   const addReliableStatusDates = (record, interview, recruiter) => {
     const statusDates = [
       { stage: 'Shortlisted', at: interview.shortlistedDate },
+      { stage: 'Selected', at: interview.selectedDate },
       { stage: 'Offer', at: interview.offeredDate },
       { stage: 'Joining', at: interview.doj },
       { stage: 'Rejected', at: interview.rejectedDate }
     ];
     record.statusHistory ||= [];
     let changed = false;
-    for (const event of statusDates) if (event.at && !record.statusHistory.some(item => item.stage === event.stage && String(item.at).slice(0, 10) === event.at.slice(0, 10) && norm(item.recruiter || record.recruiter) === norm(recruiter || record.recruiter))) {
-      record.statusHistory.push({ stage: event.stage, at: `${event.at.slice(0, 10)}T12:00:00.000Z`, ...(recruiter ? { recruiter } : {}) });
+    for (const event of statusDates) if (event.at && !record.statusHistory.some(item => item.stage === event.stage && String(item.at).slice(0, 10) === event.at.slice(0, 10) && norm(item.recruiter || record.recruiter) === norm(recruiter || record.recruiter) && norm(item.company) === norm(interview.company || record.company))) {
+      record.statusHistory.push({ stage: event.stage, at: `${event.at.slice(0, 10)}T12:00:00.000Z`, ...(recruiter ? { recruiter } : {}), ...(interview.company || record.company ? { company: interview.company || record.company } : {}) });
       changed = true;
     }
     return changed;
@@ -683,7 +700,7 @@ app.post('/api/candidates/import', asyncRoute(async (req, res) => {
   for (const source of rows) {
     const raw = source && typeof source === 'object' ? source : {};
     const interview = raw.interview && typeof raw.interview === 'object' ? raw.interview : {};
-    const fields = { name: raw.name, company: raw.company || '', recruiter: account ? account.name : (raw.recruiter || ''), email: raw.email || '', phone: raw.phone || '', month: raw.month || '', stage: candidateImportStage(raw.stage), imported: true, sharedDate: interview.sharedDate || '', shortlistedDate: interview.shortlistedDate || '', offeredDate: interview.offeredDate || '', doj: interview.doj || '', rejectedDate: interview.rejectedDate || '', finalCall: interview.finalCall || '' };
+    const fields = { name: raw.name, company: raw.company || '', recruiter: account ? account.name : (raw.recruiter || ''), email: raw.email || '', phone: raw.phone || '', month: raw.month || '', stage: candidateImportStage(raw.stage), imported: true, sharedDate: interview.sharedDate || '', shortlistedDate: interview.shortlistedDate || '', selectedDate: interview.selectedDate || '', offeredDate: interview.offeredDate || '', doj: interview.doj || '', rejectedDate: interview.rejectedDate || '', finalCall: interview.finalCall || '' };
     if (raw.role) fields.role = raw.role;
     const checked = cleanCandidateInput(fields, true);
     const cleanInterview = cleanCandidateInput({ interviews: [account ? { ...interview, recruiter: account.name } : interview] }, true);
@@ -712,7 +729,7 @@ app.post('/api/candidates/import', asyncRoute(async (req, res) => {
       if (matchingInterview) {
         for (const [field, value] of Object.entries(incomingInterview)) if (value && !matchingInterview[field]) { matchingInterview[field] = value; enriched = true; }
       }
-      const candidateFields = { sharedDate: incomingInterview.sharedDate, shortlistedDate: incomingInterview.shortlistedDate, offeredDate: incomingInterview.offeredDate, doj: incomingInterview.doj, rejectedDate: incomingInterview.rejectedDate, finalCall: incomingInterview.finalCall };
+      const candidateFields = { sharedDate: incomingInterview.sharedDate, shortlistedDate: incomingInterview.shortlistedDate, selectedDate: incomingInterview.selectedDate, offeredDate: incomingInterview.offeredDate, doj: incomingInterview.doj, rejectedDate: incomingInterview.rejectedDate, finalCall: incomingInterview.finalCall };
       for (const [field, value] of Object.entries(candidateFields)) if (value && !record[field]) { record[field] = value; enriched = true; }
       if (clean.stage !== 'Screening' && record.stage !== clean.stage) { record.stage = clean.stage; enriched = true; }
       if (!record.month && clean.month) { record.month = clean.month; enriched = true; }
@@ -732,10 +749,12 @@ app.post('/api/candidates/import', asyncRoute(async (req, res) => {
     if (incomingInterview.sharedDate && !record.sharedDate) record.sharedDate = incomingInterview.sharedDate;
     if (incomingInterview.shortlistedDate && !record.shortlistedDate) record.shortlistedDate = incomingInterview.shortlistedDate;
     if (incomingInterview.offeredDate && !record.offeredDate) record.offeredDate = incomingInterview.offeredDate;
+    if (incomingInterview.selectedDate && !record.selectedDate) record.selectedDate = incomingInterview.selectedDate;
     if (incomingInterview.doj && !record.doj) record.doj = incomingInterview.doj;
     if (incomingInterview.rejectedDate && !record.rejectedDate) record.rejectedDate = incomingInterview.rejectedDate;
     if (incomingInterview.finalCall && !record.finalCall) record.finalCall = incomingInterview.finalCall;
     record.interviews = currentInterviews;
+    if (!incomingInterview.id) incomingInterview.id = uid();
     record.interviews.push(incomingInterview);
     addReliableStatusDates(record, incomingInterview, incomingInterview.recruiter || clean.recruiter || record.recruiter);
     record.updatedAt = now();
@@ -755,9 +774,20 @@ app.put('/api/candidates/:id', async (req, res, next) => {
   if (result.error) return res.status(400).json({ error: result.error });
   if (account) (result.clean.interviews || []).forEach(interview => { interview.recruiter = account.name; });
   if (!Object.keys(result.clean).length) return res.status(400).json({ error: 'candidate changes are required' });
+  if (Array.isArray(result.clean.interviews)) {
+    const previous = candidate.interviews || [];
+    const usedIds = new Set();
+    result.clean.interviews = result.clean.interviews.map((interview, index) => {
+      const existingId = previous.some(item => item.id === interview.id) ? interview.id : previous[index]?.id;
+      const id = existingId && !usedIds.has(existingId) ? existingId : uid();
+      usedIds.add(id);
+      return { ...interview, id };
+    });
+  }
   if (result.clean.stage && result.clean.stage !== candidate.stage) {
     const eventRecruiter = result.clean.recruiter || candidate.recruiter;
-    result.clean.statusHistory = [...(candidate.statusHistory || []), { stage: result.clean.stage, at: now(), ...(eventRecruiter ? { recruiter: eventRecruiter } : {}) }].slice(-100);
+    const company = result.clean.company || candidate.company;
+    result.clean.statusHistory = [...(candidate.statusHistory || []), { stage: result.clean.stage, at: now(), ...(eventRecruiter ? { recruiter: eventRecruiter } : {}), ...(company ? { company } : {}) }].slice(-100);
   }
   Object.assign(candidate, result.clean, { updatedAt: now() });
   save(db);
@@ -808,7 +838,7 @@ app.get('/api/ta-recruiters', asyncRoute(async (req, res) => {
   const names = [
     ...db.taRecruiters.map(row => row.name),
     ...db.candidates.flatMap(candidate => [candidate.recruiter, ...(candidate.interviews || []).map(interview => interview.recruiter), ...(candidate.statusHistory || []).map(event => event.recruiter)]),
-    ...(db.taCvShares || []).map(share => share.recruiter),
+    ...(db.taCvShares || []).flatMap(share => [share.recruiter, ...(share.cvStageHistory || []).map(event => event.recruiter)]),
     ...db.weeklyReports.map(report => report.recruiter)
   ].map(value => String(value || '').trim().replace(/\s+/g, ' ')).filter(isRecruiterName);
   const existing = new Map(db.taRecruiters.map(row => [String(row.name || '').trim().toLocaleLowerCase(), row]));
@@ -834,6 +864,29 @@ app.post('/api/ta-recruiters', asyncRoute(async (req, res) => {
   const { passwordHash, passwordSalt, ...safeRecord } = record;
   res.status(200).json(safeRecord);
 }));
+app.put('/api/ta-recruiters/:id/targets', asyncRoute(async (req, res) => {
+  if (!isTalentAdmin(req)) return res.status(403).json({ error: 'Only the Talent Acquisition administrator can manage recruiter targets.' });
+  const fields = ['weeklyCvTarget', 'monthlyCvTarget'];
+  const updates = {};
+  for (const field of fields) {
+    if (!Object.prototype.hasOwnProperty.call(req.body || {}, field)) continue;
+    const raw = req.body[field];
+    if (raw === null || raw === '') { updates[field] = null; continue; }
+    if (!(typeof raw === 'number' || typeof raw === 'string' && /^\d+$/.test(raw))) return res.status(400).json({ error: 'CV sharing targets must be whole numbers between 0 and 100000, or left blank.' });
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < 0 || value > 100000) return res.status(400).json({ error: 'CV sharing targets must be whole numbers between 0 and 100000, or left blank.' });
+    updates[field] = value;
+  }
+  if (!Object.keys(updates).length) return res.status(400).json({ error: 'Provide a weekly or monthly CV sharing target.' });
+  const db = await loadFresh(['taRecruiters']);
+  db.taRecruiters ||= [];
+  const record = db.taRecruiters.find(row => row.id === req.params.id);
+  if (!record) return res.status(404).json({ error: 'Recruiter not found.' });
+  Object.assign(record, updates, { updatedAt: now() });
+  save(db); await flush(database);
+  const { passwordHash, passwordSalt, ...safeRecord } = record;
+  res.json(safeRecord);
+}));
 app.patch('/api/ta-recruiters/:id', asyncRoute(async (req, res) => {
   if (!isTalentAdmin(req)) return res.status(403).json({ error: 'Only the Talent Acquisition administrator can manage recruiters.' });
   const name = String(req.body?.name || '').trim().replace(/\s+/g, ' ').slice(0, 200);
@@ -848,7 +901,10 @@ app.patch('/api/ta-recruiters/:id', asyncRoute(async (req, res) => {
     (candidate.interviews || []).forEach(interview => { if (String(interview.recruiter || '').toLocaleLowerCase() === key) interview.recruiter = name; });
     (candidate.statusHistory || []).forEach(event => { if (String(event.recruiter || '').toLocaleLowerCase() === key) event.recruiter = name; });
   });
-  (db.taCvShares || []).forEach(share => { if (String(share.recruiter || '').toLocaleLowerCase() === key) share.recruiter = name; });
+  (db.taCvShares || []).forEach(share => {
+    if (String(share.recruiter || '').toLocaleLowerCase() === key) share.recruiter = name;
+    (share.cvStageHistory || []).forEach(event => { if (String(event.recruiter || '').toLocaleLowerCase() === key) event.recruiter = name; });
+  });
   db.weeklyReports.forEach(report => { if (String(report.recruiter || '').toLocaleLowerCase() === key) report.recruiter = name; });
   record.name = name; record.updatedAt = now(); save(db); await flush(database);
   const { passwordHash, passwordSalt, ...safeRecord } = record; res.json(safeRecord);
@@ -1001,6 +1057,11 @@ app.put('/api/ta-cv-shares/:id', asyncRoute(async (req, res) => {
   if (!record || (account && String(record.recruiter || '').toLowerCase() !== account.name.toLowerCase())) return res.status(404).json({ error: 'CV share was not found.' });
   const { clean, error } = cleanCvShareInput(account ? { ...req.body, recruiter: account.name } : req.body, true);
   if (error) return res.status(400).json({ error });
+  if (clean.cvStage && clean.cvStage !== record.cvStage) {
+    record.cvStageHistory ||= [];
+    record.cvStageHistory.push({ stage: clean.cvStage, at: now(), recruiter: clean.recruiter || record.recruiter || '' });
+    record.cvStageHistory = record.cvStageHistory.slice(-100);
+  }
   Object.assign(record, clean, { updatedAt: now() }); save(db); await flush(database); res.json(record);
 }));
 app.delete('/api/ta-cv-shares/:id', asyncRoute(async (req, res) => {
@@ -1051,6 +1112,51 @@ app.get('/api/ta-imports/:id.xlsx', (req, res) => {
   res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${path.basename(archive.sourceName, path.extname(archive.sourceName)).replace(/[^a-z0-9_-]+/gi, '-')}-archive.xlsx"`, 'Cache-Control': 'no-store' });
   res.send(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
 });
+function recruitmentMisFilters(query) {
+  const date = String(query.date || ''), month = String(query.month || ''), year = String(query.year || '');
+  const parsedDate = date ? new Date(`${date}T00:00:00Z`) : null;
+  const dateIsValid = !date || (/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === date);
+  if (!dateIsValid) return { error: 'Choose a valid date for the Recruitment MIS filter.' };
+  if (month && !/^(0[1-9]|1[0-2])$/.test(month)) return { error: 'Choose a valid month for the Recruitment MIS filter.' };
+  if (year && !/^\d{4}$/.test(year)) return { error: 'Choose a valid year for the Recruitment MIS filter.' };
+  return { filters: talentMisFiltersFrom({ date, month, year, company: query.company, recruiter: query.recruiter }) };
+}
+function recruitmentTrackerFilters(query) {
+  const startDate = String(query.startDate || ''), endDate = String(query.endDate || '');
+  const validDate = value => {
+    const parsed = new Date(`${value}T00:00:00Z`);
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
+  if (!validDate(startDate) || !validDate(endDate)) return { error: 'Choose a valid start and end date for the Recruitment Tracker.' };
+  if (startDate > endDate) return { error: 'The Recruitment Tracker end date must be on or after its start date.' };
+  return {
+    filters: talentMisFiltersFrom({
+      startDate, endDate, company: query.company, recruiter: query.recruiter, excludeSunday: true
+    })
+  };
+}
+app.get('/api/ta-mis', asyncRoute(async (req, res) => {
+  const parsed = recruitmentMisFilters(req.query);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const db = await loadFresh(['candidates', 'taCvShares', 'taRecruiters']);
+  const account = recruiterOnly(req, res, db); if (account === false) return;
+  const filters = { ...parsed.filters, recruiter: account?.name || parsed.filters.recruiter };
+  const candidates = account ? db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : db.candidates;
+  const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
+  const recruiters = account ? [account] : db.taRecruiters;
+  const { activities, ...report } = buildRecruitmentMis({ candidates, cvShares, recruiters, filters });
+  res.json(report);
+}));
+app.get('/api/ta-recruitment-tracker', asyncRoute(async (req, res) => {
+  const parsed = recruitmentTrackerFilters(req.query);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const db = await loadFresh(['candidates', 'taCvShares', 'taRecruiters']);
+  const account = recruiterOnly(req, res, db); if (account === false) return;
+  const filters = { ...parsed.filters, recruiter: account?.name || parsed.filters.recruiter };
+  const candidates = account ? db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : db.candidates;
+  const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
+  res.json(buildRecruitmentMis({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters }));
+}));
 app.post('/api/ta-imports', asyncRoute(async (req, res) => {
   const encoded = req.body?.workbookBase64, selected = req.body?.sheets;
   if (typeof encoded !== 'string' || encoded.length > 28_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return res.status(400).json({ error: 'Upload a valid Excel workbook up to 20 MB.' });
@@ -1086,6 +1192,152 @@ app.post('/api/ta-imports', asyncRoute(async (req, res) => {
   res.json(result);
 }));
 app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
+  if (String(req.query.report || '') === 'tracker') {
+    const parsed = recruitmentTrackerFilters(req.query);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const view = String(req.query.view || '');
+    if (!['weekly', 'monthly'].includes(view)) return res.status(400).json({ error: 'Choose a weekly or monthly Recruitment Tracker export.' });
+    const db = await loadFresh(['candidates', 'taCvShares', 'taRecruiters']);
+    const account = recruiterOnly(req, res, db); if (account === false) return;
+    const filters = { ...parsed.filters, recruiter: account?.name || parsed.filters.recruiter };
+    const candidates = account ? db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : db.candidates;
+    const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
+    const report = buildRecruitmentMis({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters });
+    const XLSX = require('xlsx'), workbook = XLSX.utils.book_new();
+    const targetField = view === 'weekly' ? 'weeklyCvTarget' : 'monthlyCvTarget';
+    const metricRows = [
+      ['CV Shared', ['cvShared']],
+      ['Interviews Conducted', ['interviewsConducted']],
+      ['Shortlisted', ['shortlisted']],
+      ['Selected / Offered', ['selected', 'offered']],
+      ['Joined', ['joined']],
+      ['Rejected', ['rejected']]
+    ];
+    const targetValue = row => Number.isInteger(row[targetField]) && row[targetField] > 0 ? row[targetField] : null;
+    const achievement = (actual, target) => target ? `${Math.round(actual / target * 100)}%` : 'N/A';
+    const summaryRows = [
+      [`Recruitment Tracker - ${view === 'weekly' ? 'Weekly' : 'Monthly'}`],
+      ['Date range', `${filters.startDate} to ${filters.endDate}`],
+      ['Company', filters.company || 'All companies'],
+      ['Recruiter', filters.recruiter || 'All recruiters'],
+      ['Reporting days', 'Monday to Saturday; Sundays excluded'],
+      [],
+      ['Metric', 'Total'],
+      ['CVs Shared', report.summary.cvShared],
+      ['Interviews Conducted', report.summary.interviewsConducted],
+      ['Shortlisted', report.summary.shortlisted],
+      ['Selected / Offered', `${report.summary.selected} / ${report.summary.offered}`],
+      ['Joined', report.summary.joined],
+      ['Rejected', report.summary.rejected],
+      [],
+      ['Recruiter', 'CV Shared', 'CV Target', 'Achievement %', 'Remaining Target', 'Interviews Conducted', 'Shortlisted', 'Selected / Offered', 'Joined', 'Rejected']
+    ];
+    const totalTarget = report.rows.reduce((sum, row) => sum + (targetValue(row) || 0), 0);
+    const totalTargetConfigured = report.rows.some(row => targetValue(row) !== null);
+    summaryRows.push([
+      'Overall totals', report.summary.cvShared, totalTargetConfigured ? totalTarget : 'N/A',
+      achievement(report.summary.cvShared, totalTarget),
+      totalTargetConfigured ? Math.max(0, totalTarget - report.summary.cvShared) : 'N/A',
+      report.summary.interviewsConducted, report.summary.shortlisted,
+      `${report.summary.selected} / ${report.summary.offered}`, report.summary.joined, report.summary.rejected
+    ]);
+    report.rows.forEach(row => {
+      const target = targetValue(row);
+      summaryRows.push([
+        row.recruiter, row.cvShared, target === null ? 'N/A' : target, achievement(row.cvShared, target),
+        target === null ? 'N/A' : Math.max(0, target - row.cvShared), row.interviewsConducted,
+        row.shortlisted, `${row.selected} / ${row.offered}`, row.joined, row.rejected
+      ]);
+    });
+    const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+    summarySheet['!cols'] = [{ wch: 28 }, { wch: 15 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 22 }, { wch: 15 }, { wch: 20 }, { wch: 12 }, { wch: 12 }];
+    XLSX.utils.book_append_sheet(workbook, summarySheet, view === 'weekly' ? 'Weekly Tracker' : 'Monthly Tracker');
+
+    const from = new Date(`${filters.startDate}T00:00:00Z`), through = new Date(`${filters.endDate}T00:00:00Z`);
+    const periodColumns = [];
+    if (view === 'weekly') {
+      for (let day = new Date(from); day <= through; day.setUTCDate(day.getUTCDate() + 1)) {
+        if (day.getUTCDay() === 0) continue;
+        const key = day.toISOString().slice(0, 10);
+        periodColumns.push({ key, label: `${day.toLocaleDateString('en', { weekday: 'long', timeZone: 'UTC' })} ${key}` });
+      }
+    } else {
+      calendarWeeks(filters.startDate, filters.endDate).forEach(week => {
+        periodColumns.push({ key: week.weekStart, label: `Week ${week.index} (${week.startDate} to ${week.endDate})` });
+      });
+    }
+    const activityCount = (recruiter, metrics, column) => report.activities.filter(event =>
+      (recruiter === 'Overall totals' || event.recruiter.toLocaleLowerCase() === recruiter.toLocaleLowerCase())
+      && metrics.includes(event.metric)
+      && (view === 'weekly' ? event.date === column.key : event.date >= column.key && event.date <= (() => {
+        const saturday = new Date(`${column.key}T00:00:00Z`);
+        saturday.setUTCDate(saturday.getUTCDate() + 5);
+        return saturday.toISOString().slice(0, 10);
+      })())
+    ).length;
+    const breakdownRows = [['Recruiter', 'Metric', ...periodColumns.map(column => column.label), view === 'weekly' ? 'Weekly Total' : 'Monthly Total']];
+    for (const recruiter of [...report.rows.map(row => row.recruiter), 'Overall totals']) {
+      for (const [label, metrics] of metricRows) {
+        const values = periodColumns.map(column => {
+          if (metrics.length === 2) {
+            const selected = activityCount(recruiter, ['selected'], column);
+            const offered = activityCount(recruiter, ['offered'], column);
+            return `${selected} / ${offered}`;
+          }
+          return activityCount(recruiter, metrics, column);
+        });
+        const totals = metrics.map(metric => recruiter === 'Overall totals'
+          ? report.summary[metric]
+          : report.rows.find(row => row.recruiter.toLocaleLowerCase() === recruiter.toLocaleLowerCase())?.[metric] || 0);
+        const total = metrics.length === 2 ? `${totals[0]} / ${totals[1]}` : totals[0];
+        breakdownRows.push([recruiter, label, ...values, total]);
+      }
+    }
+    const breakdownSheet = XLSX.utils.aoa_to_sheet(breakdownRows);
+    breakdownSheet['!cols'] = [{ wch: 26 }, { wch: 24 }, ...periodColumns.map(() => ({ wch: 22 })), { wch: 18 }];
+    XLSX.utils.book_append_sheet(workbook, breakdownSheet, view === 'weekly' ? 'Daily Breakdown' : 'Weekly Breakdown');
+    res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="recruitment-${view}-tracker-${filters.startDate}.xlsx"`, 'Cache-Control': 'no-store' });
+    return res.send(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
+  }
+  if (String(req.query.report || '') === 'mis') {
+    const parsed = recruitmentMisFilters(req.query);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const db = await loadFresh(['candidates', 'taCvShares', 'taRecruiters']);
+    const account = recruiterOnly(req, res, db); if (account === false) return;
+    const filters = { ...parsed.filters, recruiter: account?.name || parsed.filters.recruiter };
+    const candidates = account ? db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : db.candidates;
+    const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
+    const report = buildRecruitmentMis({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters });
+    const XLSX = require('xlsx'), workbook = XLSX.utils.book_new();
+    const sheetRows = [
+      ['Recruitment MIS'],
+      ['Company', filters.company || 'All companies'],
+      ['Recruiter', filters.recruiter || 'All recruiters'],
+      ['Date filter', filters.date || (filters.month && filters.year ? `${filters.year}-${filters.month}` : filters.month || filters.year || 'All dates')],
+      [],
+      ['Management KPI', 'Total'],
+      ['Total CVs Shared', report.summary.cvShared],
+      ['Interviews Conducted', report.summary.interviewsConducted],
+      ['Shortlisted', report.summary.shortlisted],
+      ['Selected', report.summary.selected],
+      ['Offered', report.summary.offered],
+      ['Joined', report.summary.joined],
+      ['Pending', report.summary.pending],
+      ['Rejected', report.summary.rejected],
+      [],
+      ['Recruiter', 'CV Shared', 'Interviews Conducted', 'Shortlisted', 'Selected / Offered', 'Joined', 'Pending', 'Rejected'],
+      ['Overall totals', report.summary.cvShared, report.summary.interviewsConducted, report.summary.shortlisted, `${report.summary.selected} / ${report.summary.offered}`, report.summary.joined, report.summary.pending, report.summary.rejected],
+      ...report.rows.map(row => [row.recruiter, row.cvShared, row.interviewsConducted, row.shortlisted, `${row.selected} / ${row.offered}`, row.joined, row.pending, row.rejected]),
+      [],
+      ['Data quality notes'],
+      ...report.dataQuality.notes.map(note => [note])
+    ];
+    const sheet = XLSX.utils.aoa_to_sheet(sheetRows);
+    sheet['!cols'] = [{ wch: 28 }, { wch: 18 }, { wch: 24 }, { wch: 15 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 14 }];
+    XLSX.utils.book_append_sheet(workbook, sheet, 'Recruitment MIS');
+    res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename="recruitment-mis.xlsx"', 'Cache-Control': 'no-store' });
+    return res.send(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
+  }
   const weekStart = String(req.query.week || '');
   if (!validWeekStart(weekStart)) return res.status(400).json({ error: 'Choose a Monday as the week start.' });
   const XLSX = require('xlsx');
@@ -1167,7 +1419,7 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
 }));
 
 app.get('/api/clients', (req, res) => {
-  const db = load();
+  const db = load(['clients']);
   res.json(db.clients);
 });
 
@@ -1331,7 +1583,7 @@ app.delete('/api/clients/:id', (req, res) => {
 });
 
 app.get('/api/clients/:id/activities', (req, res) => {
-  const db = load();
+  const db = load(['activities']);
   res.json(
     db.activities
       .filter(a => a.clientId === req.params.id)
@@ -1340,7 +1592,7 @@ app.get('/api/clients/:id/activities', (req, res) => {
 });
 
 app.get('/api/history', (req, res) => {
-  const db = load();
+  const db = load(['clients', 'activities']);
   const query = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
   const type = typeof req.query.type === 'string' ? req.query.type : '';
   const limitValue = Number.parseInt(req.query.limit, 10);
@@ -1363,7 +1615,7 @@ app.get('/api/history', (req, res) => {
 });
 
 app.get('/api/notifications', (req, res) => {
-  const db = load();
+  const db = load(['clients', 'tasks', 'activities', 'campaigns']);
   const notifications = [];
   const clientsById = new Map(db.clients.map(client => [client.id, client]));
   const startToday = new Date();
@@ -1627,7 +1879,7 @@ app.post('/api/clients/import', (req, res) => {
 
 // ---------- dashboard ----------
 app.get('/api/dashboard', (req, res) => {
-  const db = load();
+  const db = load(['clients', 'campaigns']);
   const cs = db.clients;
   const today = new Date();
   today.setHours(23, 59, 59, 999);
@@ -1689,7 +1941,7 @@ app.get('/api/dashboard', (req, res) => {
 
 // ---------- settings ----------
 app.get('/api/settings', (req, res) => {
-  const s = load().settings;
+  const s = load(['settings']).settings;
 
   res.json({
     ...s,
@@ -1997,7 +2249,7 @@ app.get('/api/mail/audience/:key', (req, res) => {
 });
 
 app.get('/api/campaigns', (req, res) => {
-  res.json(load().campaigns.slice().reverse());
+  res.json(load(['campaigns']).campaigns.slice().reverse());
 });
 
 app.get('/api/mail/thread', (req, res) => {

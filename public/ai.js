@@ -220,8 +220,8 @@ async function chatSend(text) {
   if (page === 'assistant') { drawChat(); if (!r && $('#chatInput')) $('#chatInput').value = text; }
 }
 
-async function aiSettingsPanel() {
-  const st = await api('/ai/status'); const s = settings;
+async function aiSettingsPanel(st, currentSettings = settings) {
+  const s = currentSettings;
   const where = st.source === 'env' ? 'Using server environment key.' : st.source === 'settings' ? 'Using key saved in encrypted CRM settings.' : 'No provider API key saved yet.';
   return `<div class="panel">
     <h3>

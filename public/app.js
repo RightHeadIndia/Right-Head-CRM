@@ -93,9 +93,13 @@ const PAGES = {
 };
 
 async function refresh() {
-  clients = await api('/clients');
-  try { openTaskCount = (await api('/tasks')).filter(t => !t.done).length; } catch (_) { /* nav badge only */ }
-  await refreshNotifications();
+  const [nextClients, tasks] = await Promise.all([
+    api('/clients'),
+    api('/tasks').catch(() => null),
+    refreshNotifications()
+  ]);
+  clients = nextClients;
+  if (tasks) openTaskCount = tasks.filter(task => !task.done).length;
 }
 
 function renderNav() {
@@ -653,9 +657,13 @@ const mailAddressKey = (id, email) => `${id}\n${email.toLowerCase()}`;
 const canMailClient = c => clientEmailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && c.communicationStatus !== 'opted_out' && !awaitingFinalReminderOutcome(c);
 
 async function renderMail() {
-  const camps = await api('/campaigns');
-  mailTpls = await api('/templates');
-  settings = await api('/settings');
+  const [camps, templates, nextSettings] = await Promise.all([
+    api('/campaigns'),
+    api('/templates'),
+    api('/settings')
+  ]);
+  mailTpls = templates;
+  settings = nextSettings;
   const smtpOk = settings.smtp.host && settings.smtp.user;
   $('#view').innerHTML = `
   ${smtpOk ? '' : '<div class="note">Email (SMTP) is not configured yet, so campaigns will run in <b>simulation mode</b> (logged but not actually sent). Add SMTP details in Settings.</div>'}
@@ -1057,9 +1065,10 @@ async function sendMail() {
 
 // ---------- settings & import ----------
 async function renderSettings() {
-  settings = await api('/settings'); const s = settings.smtp;
+  const [nextSettings, aiStatus] = await Promise.all([api('/settings'), api('/ai/status')]);
+  settings = nextSettings; const s = settings.smtp;
   const w = settings.whatsapp || {};
-  const general = await aiSettingsPanel();
+  const general = await aiSettingsPanel(aiStatus, settings);
   const smtpConfigured = s.host && s.user;
   $('#view').innerHTML = `<div class="settings-grid">
     <!-- Block 1: General & AI Settings -->
@@ -1429,13 +1438,14 @@ window.addEventListener('unhandledrejection', event => {
 });
 
 (async function init() {
-  settings = await api('/settings');
+  const [nextSettings] = await Promise.all([api('/settings'), refresh()]);
+  settings = nextSettings;
   let savedTheme = '';
   try { savedTheme = localStorage.getItem('crm-theme') || ''; } catch (_) {}
   applyTheme(savedTheme || settings.theme || 'light');
   renderBrandName(settings.company || 'Company');
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
-  await refresh(); render(); checkReminders();
+  render(); checkReminders();
   setInterval(async () => { if (document.hidden) return; await refresh(); checkReminders(); renderNav(); if (page === 'dashboard') renderDashboard(); }, 60000);
 })();
 

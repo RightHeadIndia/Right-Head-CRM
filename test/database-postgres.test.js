@@ -143,3 +143,29 @@ test('PostgreSQL adapter refreshes after a conflict and accepts a later write', 
     await closeDatabase(first);
   }
 });
+
+test('PostgreSQL selective snapshots preserve records outside requested collections', async () => {
+  FakePool.records = new Map();
+  FakePool.metadata = new Map();
+  const database = await openDatabase();
+  try {
+    const all = readDatabase(database);
+    all.clients.push({ id: 'client-1', name: 'Before' });
+    all.candidates.push({ id: 'candidate-1', name: 'Candidate' });
+    writeDatabase(database, all);
+    await flush(database);
+
+    const clients = readDatabase(database, ['clients']);
+    assert.equal(clients.clients.length, 1);
+    assert.deepEqual(clients.candidates, []);
+    clients.clients[0].name = 'After';
+    writeDatabase(database, clients);
+    await flush(database);
+
+    const verified = readDatabase(database);
+    assert.equal(verified.clients[0].name, 'After');
+    assert.equal(verified.candidates[0].name, 'Candidate');
+  } finally {
+    await closeDatabase(database);
+  }
+});

@@ -89,7 +89,7 @@ test('candidate pipeline supports validation, updates, and deletion', async () =
   });
   assert.equal(created.status, 200);
   assert.equal(created.json.name, 'Asha Sharma');
-  assert.equal(created.json.stage, 'Applied');
+  assert.equal(created.json.stage, 'Screening');
   assert.ok(created.json.id);
 
   const updated = await call('PUT', `/api/candidates/${created.json.id}`, { stage: 'Interview', notes: 'Interview scheduled' });
@@ -122,12 +122,165 @@ test('CV share pipeline stage validates and persists', async () => {
 
   const invalid = await call('PUT', `/api/ta-cv-shares/${created.json.id}`, { cvStage: 'Unrecognized stage' });
   assert.equal(invalid.status, 400);
+  const invalidDate = await call('PUT', `/api/ta-cv-shares/${created.json.id}`, { selectedAt: '2026-02-31' });
+  assert.equal(invalidDate.status, 400);
+  assert.equal((await call('GET', '/api/ta-mis?date=2026-02-31')).status, 400);
 
   const updated = await call('PUT', `/api/ta-cv-shares/${created.json.id}`, { cvStage: 'Awaiting feedback' });
   assert.equal(updated.status, 200);
   assert.equal(updated.json.cvStage, 'Awaiting feedback');
   const listed = await call('GET', '/api/ta-cv-shares');
   assert.equal(listed.json.find(share => share.id === created.json.id).cvStage, 'Awaiting feedback');
+});
+
+test('Recruitment MIS applies filters, keeps company applications distinct, and exports matching totals', async () => {
+  assert.equal((await call('GET', '/api/ta-mis', undefined, { nocookie: true })).status, 401);
+  const talentLogin = await call('POST', '/api/auth/login', {
+    product: 'talent', email: 'avvni.sharrma@righthead.in', password: TALENT_PASSWORD
+  });
+  assert.equal(talentLogin.status, 200);
+  cookie = talentLogin.headers.get('set-cookie').split(';')[0];
+
+  const date = new Date().toISOString().slice(0, 10);
+  const cvShare = {
+    sharedAt: date, recruiter: 'MIS API Recruiter', candidateName: 'MIS API Candidate',
+    email: 'mis-api@example.test', role: 'Engineer', cvStage: 'Awaiting feedback',
+    selectedAt: date, offeredAt: date
+  };
+  const createdShares = [];
+  for (const company of ['Acme MIS', 'Acme MIS', 'Beta MIS']) {
+    const response = await call('POST', '/api/ta-cv-shares', { ...cvShare, company });
+    assert.equal(response.status, 201);
+    createdShares.push(response.json);
+  }
+  const candidate = await call('POST', '/api/candidates', {
+    name: 'MIS API Candidate', email: 'mis-api@example.test', role: 'Engineer',
+    company: 'Acme MIS', recruiter: 'MIS API Recruiter', stage: 'Interview',
+    interviews: [
+      { id: 'mis-acme-complete', date, company: 'Acme MIS', role: 'Engineer', recruiter: 'MIS API Recruiter', completionStatus: 'Completed' },
+      { id: 'mis-beta-complete', date, company: 'Beta MIS', role: 'Engineer', recruiter: 'MIS API Recruiter', completionStatus: 'Completed' },
+      { id: 'mis-acme-scheduled', date, company: 'Acme MIS', role: 'Engineer', recruiter: 'MIS API Recruiter', completionStatus: 'Scheduled' }
+    ]
+  });
+  assert.equal(candidate.status, 200);
+
+  const filters = `company=${encodeURIComponent('Acme MIS')}&recruiter=${encodeURIComponent('MIS API Recruiter')}&date=${date}`;
+  const response = await call('GET', `/api/ta-mis?${filters}`);
+  assert.equal(response.status, 200);
+  assert.equal(response.json.summary.cvShared, 1, 'duplicate shares of one application count once');
+  assert.equal(response.json.summary.interviewsConducted, 1, 'scheduled interview is excluded');
+  assert.equal(response.json.summary.selected, 1);
+  assert.equal(response.json.summary.offered, 1);
+  assert.equal(response.json.summary.pending, 1);
+  assert.equal(response.json.rows.length, 1);
+
+  const exported = await fetch(`${base}/api/ta-export.xlsx?report=mis&${filters}`, { headers: { cookie } });
+  assert.equal(exported.status, 200);
+  assert.match(exported.headers.get('content-type'), /spreadsheetml/);
+  const XLSX = require('xlsx');
+  const workbook = XLSX.read(Buffer.from(await exported.arrayBuffer()), { type: 'buffer' });
+  const rows = XLSX.utils.sheet_to_json(workbook.Sheets['Recruitment MIS'], { header: 1, defval: '' });
+  assert.deepEqual(rows[16], ['Overall totals', 1, 1, 0, '1 / 1', 0, 1, 0]);
+
+  assert.equal((await call('DELETE', `/api/candidates/${candidate.json.id}`)).status, 200);
+  for (const share of createdShares) assert.equal((await call('DELETE', `/api/ta-cv-shares/${share.id}`)).status, 200);
+});
+
+test('Recruitment Tracker filters dated activity, saves targets, and exports weekly and monthly summaries', async () => {
+  const talentLogin = await call('POST', '/api/auth/login', {
+    product: 'talent', email: 'avvni.sharrma@righthead.in', password: TALENT_PASSWORD
+  });
+  assert.equal(talentLogin.status, 200);
+  cookie = talentLogin.headers.get('set-cookie').split(';')[0];
+
+  const monday = new Date();
+  monday.setUTCHours(0, 0, 0, 0);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7) - 7);
+  const dateKey = offset => {
+    const date = new Date(monday);
+    date.setUTCDate(date.getUTCDate() + offset);
+    return date.toISOString().slice(0, 10);
+  };
+  const recruiter = 'Tracker API Recruiter';
+  const application = {
+    company: 'Tracker API Company', role: 'Engineer', candidateName: 'Tracker API Candidate',
+    email: 'tracker-api@example.test', recruiter
+  };
+  const share1 = await call('POST', '/api/ta-cv-shares', { ...application, sharedAt: dateKey(0) });
+  const share2 = await call('POST', '/api/ta-cv-shares', { ...application, sharedAt: dateKey(1) });
+  assert.equal(share1.status, 201);
+  assert.equal(share2.status, 201);
+  const candidate = await call('POST', '/api/candidates', {
+    name: application.candidateName, email: application.email, company: application.company,
+    role: application.role, recruiter, stage: 'Interview',
+    interviews: [{ id: 'tracker-completed-round', company: application.company, role: application.role, recruiter, date: dateKey(5), completedAt: dateKey(2), completionStatus: 'Completed' }]
+  });
+  assert.equal(candidate.status, 200);
+  assert.equal((await call('PUT', `/api/candidates/${candidate.json.id}`, {
+    interviews: [{ ...candidate.json.interviews[0], completedAt: '2026-02-31' }]
+  })).status, 400);
+
+  const recruiterRecord = (await call('GET', '/api/ta-recruiters')).json.find(person => person.name === recruiter);
+  assert.ok(recruiterRecord?.id);
+  assert.equal((await call('PUT', `/api/ta-recruiters/${recruiterRecord.id}/targets`, { weeklyCvTarget: 5, monthlyCvTarget: 12 })).status, 200);
+  assert.equal((await call('PUT', `/api/ta-recruiters/${recruiterRecord.id}/targets`, { weeklyCvTarget: 1.5 })).status, 400);
+
+  const filters = new URLSearchParams({
+    startDate: dateKey(0), endDate: dateKey(5), recruiter, company: application.company
+  });
+  assert.equal((await call('GET', `/api/ta-recruitment-tracker?${filters}`)).status, 200);
+  const tracker = (await call('GET', `/api/ta-recruitment-tracker?${filters}`)).json;
+  assert.equal(tracker.summary.cvShared, 1, 'repeat CV shares for one application count once in the period');
+  assert.equal(tracker.summary.interviewsConducted, 1, 'completed interview rounds use their actual dates');
+  assert.equal(tracker.rows[0].weeklyCvTarget, 5);
+  assert.equal(tracker.rows[0].monthlyCvTarget, 12);
+  const actualCompletionDay = await call('GET', `/api/ta-recruitment-tracker?${new URLSearchParams({
+    startDate: dateKey(2), endDate: dateKey(2), recruiter, company: application.company
+  })}`);
+  assert.equal(actualCompletionDay.json.summary.interviewsConducted, 1);
+  assert.equal((await call('GET', '/api/ta-recruitment-tracker?startDate=2026-02-31&endDate=2026-03-01')).status, 400);
+
+  const XLSX = require('xlsx');
+  const weeklyExport = await fetch(`${base}/api/ta-export.xlsx?report=tracker&view=weekly&${filters}`, { headers: { cookie } });
+  assert.equal(weeklyExport.status, 200);
+  const weeklyWorkbook = XLSX.read(Buffer.from(await weeklyExport.arrayBuffer()), { type: 'buffer' });
+  assert.ok(weeklyWorkbook.SheetNames.includes('Daily Breakdown'));
+  const weeklyRows = XLSX.utils.sheet_to_json(weeklyWorkbook.Sheets['Weekly Tracker'], { header: 1, defval: '' });
+  assert.deepEqual(weeklyRows[7].slice(0, 2), ['CVs Shared', 1]);
+  const dailyRows = XLSX.utils.sheet_to_json(weeklyWorkbook.Sheets['Daily Breakdown'], { header: 1, defval: '' });
+  const overallDailyShares = dailyRows.find(row => row[0] === 'Overall totals' && row[1] === 'CV Shared');
+  assert.equal(overallDailyShares.at(-1), 1);
+
+  const monthlyExport = await fetch(`${base}/api/ta-export.xlsx?report=tracker&view=monthly&${filters}`, { headers: { cookie } });
+  assert.equal(monthlyExport.status, 200);
+  const monthlyWorkbook = XLSX.read(Buffer.from(await monthlyExport.arrayBuffer()), { type: 'buffer' });
+  assert.ok(monthlyWorkbook.SheetNames.includes('Weekly Breakdown'));
+  const monthlyRows = XLSX.utils.sheet_to_json(monthlyWorkbook.Sheets['Monthly Tracker'], { header: 1, defval: '' });
+  assert.deepEqual(monthlyRows[7].slice(0, 2), weeklyRows[7].slice(0, 2));
+  const monthlyBreakdownRows = XLSX.utils.sheet_to_json(monthlyWorkbook.Sheets['Weekly Breakdown'], { header: 1, defval: '' });
+  const overallMonthlyShares = monthlyBreakdownRows.find(row => row[0] === 'Overall totals' && row[1] === 'CV Shared');
+  assert.equal(overallMonthlyShares.at(-1), 1);
+
+  const adminCookie = cookie;
+  assert.equal((await call('PUT', `/api/ta-recruiters/${recruiterRecord.id}/account`, {
+    email: 'tracker-recruiter@example.test', password: 'tracker-recruiter-password'
+  })).status, 200);
+  const recruiterLogin = await call('POST', '/api/auth/login', {
+    product: 'talent', email: 'tracker-recruiter@example.test', password: 'tracker-recruiter-password'
+  });
+  assert.equal(recruiterLogin.status, 200);
+  cookie = recruiterLogin.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('PUT', `/api/ta-recruiters/${recruiterRecord.id}/targets`, { weeklyCvTarget: 8 })).status, 403);
+  const scopedTracker = await call('GET', `/api/ta-recruitment-tracker?${new URLSearchParams({
+    startDate: dateKey(0), endDate: dateKey(5), recruiter: 'Another Recruiter'
+  })}`);
+  assert.equal(scopedTracker.status, 200);
+  assert.deepEqual(scopedTracker.json.rows.map(row => row.recruiter), [recruiter]);
+  cookie = adminCookie;
+
+  assert.equal((await call('DELETE', `/api/candidates/${candidate.json.id}`)).status, 200);
+  assert.equal((await call('DELETE', `/api/ta-cv-shares/${share1.json.id}`)).status, 200);
+  assert.equal((await call('DELETE', `/api/ta-cv-shares/${share2.json.id}`)).status, 200);
 });
 
 test('Interview Tracker export uses the ordered eleven fields for existing and newly imported records', async () => {

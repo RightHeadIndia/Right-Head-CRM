@@ -63,6 +63,25 @@ test('only changed records are written', () => {
   db.close();
 });
 
+test('selective snapshots only load requested collections and preserve others on save', () => {
+  const db = openDatabase(path.join(tmp(), 'crm.sqlite'), null);
+  const all = readDatabase(db);
+  all.clients.push(client('client-1', 'Before'));
+  all.candidates.push({ id: 'candidate-1', name: 'Candidate' });
+  writeDatabase(db, all);
+
+  const clients = readDatabase(db, ['clients']);
+  assert.equal(clients.clients.length, 1);
+  assert.deepEqual(clients.candidates, []);
+  clients.clients[0].name = 'After';
+  writeDatabase(db, clients);
+
+  const verified = readDatabase(db);
+  assert.equal(verified.clients[0].name, 'After');
+  assert.equal(verified.candidates[0].name, 'Candidate');
+  db.close();
+});
+
 test('two people editing the same record: the second save is refused, not silently merged', () => {
   const db = openDatabase(path.join(tmp(), 'crm.sqlite'), null);
   const seed = readDatabase(db); seed.clients.push(client('a', 'A')); writeDatabase(db, seed);
