@@ -1144,7 +1144,7 @@ app.get('/api/ta-mis', asyncRoute(async (req, res) => {
   const candidates = account ? db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : db.candidates;
   const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
   const recruiters = account ? [account] : db.taRecruiters;
-  const { activities, ...report } = buildRecruitmentMis({ candidates, cvShares, recruiters, filters });
+  const { activities, ...report } = buildRecruitmentMis({ candidates, cvShares, recruiters, filters, includeInactiveRecruiters: false });
   res.json(report);
 }));
 app.get('/api/ta-recruitment-tracker', asyncRoute(async (req, res) => {
@@ -1204,23 +1204,23 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
     const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
     const report = buildRecruitmentMis({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters });
     const XLSX = require('xlsx'), workbook = XLSX.utils.book_new();
-    const targetField = view === 'weekly' ? 'weeklyCvTarget' : 'monthlyCvTarget';
     const metricRows = [
-      ['CV Shared', ['cvShared']],
+      ['CV Shared (actual / target)', ['cvShared']],
       ['Interviews Conducted', ['interviewsConducted']],
       ['Shortlisted', ['shortlisted']],
       ['Selected / Offered', ['selected', 'offered']],
       ['Joined', ['joined']],
       ['Rejected', ['rejected']]
     ];
-    const targetValue = row => Number.isInteger(row[targetField]) && row[targetField] > 0 ? row[targetField] : null;
+    const targetValue = row => Number.isInteger(row.cvTarget) && row.cvTarget >= 0 ? row.cvTarget : null;
     const achievement = (actual, target) => target ? `${Math.round(actual / target * 100)}%` : 'N/A';
     const summaryRows = [
       [`Recruitment Tracker - ${view === 'weekly' ? 'Weekly' : 'Monthly'}`],
       ['Date range', `${filters.startDate} to ${filters.endDate}`],
       ['Company', filters.company || 'All companies'],
       ['Recruiter', filters.recruiter || 'All recruiters'],
-      ['Reporting days', 'Monday to Saturday; Sundays excluded'],
+      ['CV target schedule', '4 weekdays and 5th/6th Saturdays; 2 on 1st/3rd Saturdays; 0 on Sundays and 2nd/4th Saturdays'],
+      ['Reporting days', 'Monday to Saturday; Sundays excluded from activity totals'],
       [],
       ['Metric', 'Total'],
       ['CVs Shared', report.summary.cvShared],
@@ -1259,26 +1259,36 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       for (let day = new Date(from); day <= through; day.setUTCDate(day.getUTCDate() + 1)) {
         if (day.getUTCDay() === 0) continue;
         const key = day.toISOString().slice(0, 10);
-        periodColumns.push({ key, label: `${day.toLocaleDateString('en', { weekday: 'long', timeZone: 'UTC' })} ${key}` });
+        periodColumns.push({ key, startDate: key, endDate: key, label: `${day.toLocaleDateString('en', { weekday: 'long', timeZone: 'UTC' })} ${key}` });
       }
     } else {
       calendarWeeks(filters.startDate, filters.endDate).forEach(week => {
-        periodColumns.push({ key: week.weekStart, label: `Week ${week.index} (${week.startDate} to ${week.endDate})` });
+        periodColumns.push({ key: week.weekStart, startDate: week.startDate, endDate: week.endDate, label: `Week ${week.index} (${week.startDate} to ${week.endDate})` });
       });
     }
     const activityCount = (recruiter, metrics, column) => report.activities.filter(event =>
       (recruiter === 'Overall totals' || event.recruiter.toLocaleLowerCase() === recruiter.toLocaleLowerCase())
       && metrics.includes(event.metric)
-      && (view === 'weekly' ? event.date === column.key : event.date >= column.key && event.date <= (() => {
-        const saturday = new Date(`${column.key}T00:00:00Z`);
-        saturday.setUTCDate(saturday.getUTCDate() + 5);
-        return saturday.toISOString().slice(0, 10);
-      })())
+      && event.date >= column.startDate && event.date <= column.endDate
     ).length;
+    const targetForColumn = (recruiter, column) => {
+      const targetRows = recruiter === 'Overall totals'
+        ? report.rows.filter(row => Number.isInteger(row.cvTarget))
+        : report.rows.filter(row => row.recruiter.toLocaleLowerCase() === recruiter.toLocaleLowerCase() && Number.isInteger(row.cvTarget));
+      if (!targetRows.length) return null;
+      const dailyTarget = Object.entries(report.cvTargetsByDate || {})
+        .filter(([date]) => date >= column.startDate && date <= column.endDate)
+        .reduce((total, [, target]) => total + target, 0);
+      return dailyTarget * targetRows.length;
+    };
     const breakdownRows = [['Recruiter', 'Metric', ...periodColumns.map(column => column.label), view === 'weekly' ? 'Weekly Total' : 'Monthly Total']];
     for (const recruiter of [...report.rows.map(row => row.recruiter), 'Overall totals']) {
       for (const [label, metrics] of metricRows) {
         const values = periodColumns.map(column => {
+          if (metrics[0] === 'cvShared') {
+            const target = targetForColumn(recruiter, column);
+            return `${activityCount(recruiter, metrics, column)} / ${target === null ? 'N/A' : target}`;
+          }
           if (metrics.length === 2) {
             const selected = activityCount(recruiter, ['selected'], column);
             const offered = activityCount(recruiter, ['offered'], column);
@@ -1289,7 +1299,12 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
         const totals = metrics.map(metric => recruiter === 'Overall totals'
           ? report.summary[metric]
           : report.rows.find(row => row.recruiter.toLocaleLowerCase() === recruiter.toLocaleLowerCase())?.[metric] || 0);
-        const total = metrics.length === 2 ? `${totals[0]} / ${totals[1]}` : totals[0];
+        const totalTargetValue = recruiter === 'Overall totals'
+          ? totalTargetConfigured ? totalTarget : null
+          : targetValue(report.rows.find(row => row.recruiter.toLocaleLowerCase() === recruiter.toLocaleLowerCase()) || {});
+        const total = metrics[0] === 'cvShared'
+          ? `${totals[0]} / ${totalTargetValue === null ? 'N/A' : totalTargetValue}`
+          : metrics.length === 2 ? `${totals[0]} / ${totals[1]}` : totals[0];
         breakdownRows.push([recruiter, label, ...values, total]);
       }
     }
@@ -1307,7 +1322,7 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
     const filters = { ...parsed.filters, recruiter: account?.name || parsed.filters.recruiter };
     const candidates = account ? db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : db.candidates;
     const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
-    const report = buildRecruitmentMis({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters });
+    const report = buildRecruitmentMis({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters, includeInactiveRecruiters: false });
     const XLSX = require('xlsx'), workbook = XLSX.utils.book_new();
     const sheetRows = [
       ['Recruitment MIS'],

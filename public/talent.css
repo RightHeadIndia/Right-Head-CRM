@@ -452,6 +452,7 @@ footer { font-size:12px; }
 .mis-filters label { display:grid; gap:5px; min-width:180px; color:var(--muted); font-size:11px; font-weight:700; }
 .mis-filters select,.interview-completion-select { height:36px; padding:0 10px; border:1px solid var(--line); border-radius:7px; background:var(--surface); color:var(--ink); font-size:12px; }
 .mis-metrics { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:9px; padding:0 22px 15px; }
+.section-summary-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); padding:0 22px 13px; }
 .mis-metric { min-width:0; padding:11px 12px; border:1px solid var(--line); border-radius:8px; background:var(--surface-muted); }
 .mis-metric span { display:block; min-height:28px; color:var(--muted); font-size:10px; font-weight:700; line-height:1.35; }
 .mis-metric strong { display:block; margin-top:5px; color:var(--brand); font:700 21px/1.1 Manrope,sans-serif; }
@@ -498,8 +499,6 @@ footer { font-size:12px; }
 .tracker-cv-cell { display:grid; gap:3px; min-width:0; }
 .tracker-cv-cell > strong { color:var(--brand); font-size:14px; }
 .tracker-cv-cell > small { color:var(--muted); font-size:9px; line-height:1.35; }
-.tracker-target-editor { display:flex!important; align-items:center; gap:5px!important; color:var(--subtle)!important; font-size:9px!important; }
-.tracker-target-editor input { width:58px; min-width:0; height:25px!important; padding:0 6px!important; font-size:10px!important; }
 .tracker-breakdown { margin:0 22px 14px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
 .tracker-breakdown summary { padding:11px 13px; color:var(--brand); font-size:11px; font-weight:750; cursor:pointer; }
 .tracker-breakdown-wrap { min-height:0; max-height:58vh; border-top:1px solid var(--line-soft); }
@@ -509,6 +508,7 @@ footer { font-size:12px; }
 .tracker-breakdown-table th:first-child,.tracker-breakdown-table td:first-child { width:15%; text-align:left; }
 .tracker-breakdown-table th:nth-child(2),.tracker-breakdown-table td:nth-child(2) { width:15%; text-align:left; }
 .tracker-breakdown-table th small { display:block; margin-top:3px; color:var(--muted); font-size:9px; font-weight:500; }
+.tracker-breakdown-table td small { display:block; margin-top:2px; color:var(--muted); font-size:9px; }
 .tracker-recruiter-admin { margin:0 22px 18px; }
 .tracker-recruiter-admin summary { color:var(--brand); font-size:11px; font-weight:750; cursor:pointer; }
 .tracker-recruiter-admin .recruiter-add-row { margin-top:12px; }

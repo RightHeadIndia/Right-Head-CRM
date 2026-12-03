@@ -57,18 +57,21 @@
   <section class="tracker-view" id="interviewsView">
     <section class="candidate-panel">
       <div class="panel-heading"><div><h2>Interview Tracker</h2><p>Mark interviews completed only after they have taken place.</p></div><div class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="interviews" placeholder="Search candidates" aria-label="Search interview tracker"></label><button class="secondary-button" type="button" data-tracker-import="interviews">Upload interview data</button><button class="primary-button" type="button" data-add-candidate>+ Add candidate</button><button class="secondary-button" type="button" data-export>Excel export</button></div></div>
+      <div id="interviewSectionMetrics" class="mis-metrics section-summary-metrics" aria-label="Interview summary"></div>
       <div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-select-all aria-label="Select all visible interview candidates"></th><th>Candidate</th><th>Recruiter</th><th>Interview Date</th><th>Completion / actual date</th><th>Company</th><th>Profile</th><th>Mode</th><th>Time</th><th>Candidate Status</th><th>Client Status</th><th>Contact Details</th><th>Remarks</th><th></th></tr></thead><tbody id="interviewRows"></tbody></table><div id="interviewEmpty" class="empty-state compact" hidden><strong>No interview records yet</strong><p>Add a candidate or import an existing tracker.</p></div></div>
     </section>
   </section>
   <section class="tracker-view" id="offersView" hidden>
     <section class="candidate-panel">
       <div class="panel-heading"><div><h2>Shortlisted</h2><p>Candidates currently at the shortlisted stage.</p></div><div class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="offers" placeholder="Search candidates" aria-label="Search shortlisted candidates"></label><button class="secondary-button" type="button" data-tracker-import="shortlisted">Upload shortlisted data</button><button class="secondary-button" type="button" data-export>Excel export</button></div></div>
+      <div id="shortlistedSectionMetrics" class="mis-metrics section-summary-metrics" aria-label="Shortlisted candidate summary"></div>
       <div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-select-all aria-label="Select all visible shortlisted candidates"></th><th>TA Name</th><th>Month</th><th>Company</th><th>Profile</th><th>Candidate</th><th>Status</th><th>Final Call</th><th>Joining date</th><th>Remarks</th><th></th></tr></thead><tbody id="offerRows"></tbody></table><div id="offerEmpty" class="empty-state compact" hidden><strong>No shortlisted candidates</strong><p>Change a candidate status to Shortlisted to see them here.</p></div></div>
     </section>
   </section>
   <section class="tracker-view" id="joinedView" hidden>
     <section class="candidate-panel">
       <div class="panel-heading"><div><h2>Offered / Joined Tracker</h2><p>Candidates who have received an offer or joined the company.</p></div><div class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="joined" placeholder="Search offered or joined candidates" aria-label="Search offered or joined candidates"></label><button class="secondary-button" type="button" data-tracker-import="joined">Upload offered / joined</button><button class="secondary-button" type="button" data-export>Excel export</button></div></div>
+      <div id="joinedSectionMetrics" class="mis-metrics section-summary-metrics" aria-label="Offer and joining summary"></div>
       <div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-select-all aria-label="Select all offered or joined candidates"></th><th>TA Name</th><th>Month</th><th>Company</th><th>Profile</th><th>Candidate</th><th>Status</th><th>Joining date</th><th>Remarks</th><th></th></tr></thead><tbody id="joinedRows"></tbody></table><div id="joinedEmpty" class="empty-state compact" hidden><strong>No offered or joined candidates yet</strong><p>Change a candidate status to Offered, Joining, or Joined to see them here.</p></div></div>
     </section>
   </section>
@@ -99,7 +102,7 @@
       </div>
       <div id="trackerMessage" class="weekly-message" role="status" hidden></div>
       <p id="trackerDataQuality" class="mis-data-quality" role="status"></p>
-      <p class="tracker-definition-note">Actuals use activity dates; Sundays are excluded from both weekly and monthly totals. Targets apply only to CV sharing.</p>
+      <p class="tracker-definition-note">CV sharing target per recruiter: 4 on weekdays and 5th/6th Saturdays, 2 on 1st/3rd Saturdays, and 0 on Sundays and 2nd/4th Saturdays. Actuals use activity dates; Sundays are excluded from totals.</p>
       <div id="trackerMetrics" class="mis-metrics tracker-metrics" aria-label="Recruitment tracker summary"></div>
       <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>Interviews Conducted</th><th>Shortlisted</th><th>Selected / Offered</th><th>Joined</th><th>Rejected</th></tr></thead><tbody id="trackerRows"></tbody><tfoot id="trackerTotals"></tfoot></table><div id="trackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
       <details id="weeklyBreakdown" class="tracker-breakdown">
@@ -122,6 +125,7 @@
     <section class="candidate-panel">
       <div class="panel-heading"><div><h2>CV Shared Tracker</h2><p>Review CV shares by date, recruiter, client, profile, share status, and shortlist/interview stage.</p></div><div class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="cvshares" placeholder="Search CV shares" aria-label="Search CV shared records"></label><button type="button" class="secondary-button" data-tracker-import="cvshares">Upload CV share data</button><button id="pasteCvShares" class="secondary-button" type="button">Paste rows</button><button id="addCvShare" class="primary-button" type="button">+ Add CV share</button></div></div>
       <div id="cvShareBulkActions" class="bulk-actions" hidden><span><strong id="selectedCvShareCount">0</strong> CV shares selected</span><button id="clearCvShareSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCvShares" class="danger-button" type="button">Delete selected</button></div>
+      <div id="cvShareSectionMetrics" class="mis-metrics section-summary-metrics" aria-label="CV share summary"></div>
       <div class="table-wrap"><table class="cv-share-table"><thead><tr><th><input id="selectAllCvShares" type="checkbox" aria-label="Select all visible CV shares"></th><th>Date</th><th>Recruiter</th><th>Share status / time</th><th>Company</th><th>Profile</th><th>Candidate</th><th>Designation</th><th>Location</th><th>Work location</th><th>Experience</th><th>Current company</th><th>Current CTC</th><th>Expected CTC</th><th>Notice period</th><th>Remarks</th><th>Phone</th><th>Email</th><th>CV stage</th><th></th></tr></thead><tbody id="cvShareRows"></tbody></table><div id="cvShareEmpty" class="empty-state compact" hidden><strong>No CV shares match these filters</strong><p>Import a CV sharing worksheet or add a CV share record.</p></div></div>
       <div id="cvSharePagination" class="preview-pagination" hidden><span id="cvSharePageSummary"></span><button id="cvSharePrevPage" class="secondary-button" type="button">Previous</button><button id="cvShareNextPage" class="secondary-button" type="button">Next</button></div>
     </section>
@@ -137,6 +141,7 @@
   <section class="tracker-view" id="importhistoryView" hidden>
     <section class="candidate-panel historical-imports">
       <div class="panel-heading"><div><h2>Historical import reports</h2><p>Manage archived workbooks here. Renaming or deleting an archive only affects its original workbook copy; imported tracker records are managed below.</p></div><button class="secondary-button" type="button" id="refreshImportHistory">Refresh history</button></div>
+      <div id="importHistoryMetrics" class="mis-metrics section-summary-metrics" aria-label="Import history summary"></div>
       <div id="importArchiveBulkActions" class="bulk-actions"><label><input id="selectAllImportArchives" type="checkbox"> Select all visible</label><span><strong id="selectedImportArchiveCount">0</strong> archives selected</span><button class="secondary-button" type="button" id="clearImportArchiveSelection">Clear selection</button><button class="danger-button" type="button" id="deleteSelectedImportArchives">Delete selected archives</button></div>
       <div id="historicalImportReports" class="historical-import-report-list"><p class="empty-state compact">Loading import history…</p></div>
     </section>
@@ -158,6 +163,7 @@
       </div>
     </div>
     <div id="statusMessage" class="status-message" role="status" hidden></div>
+    <div id="candidateSectionMetrics" class="mis-metrics section-summary-metrics" aria-label="Candidate pipeline summary"></div>
     <div class="table-wrap">
       <table>
         <thead><tr><th><input type="checkbox" data-select-all aria-label="Select all visible candidates"></th><th>Candidate</th><th>Position</th><th>Company</th><th>Recruiter</th><th>Profile shared date</th><th>Source</th><th>Stage</th><th>Added</th><th><span class="sr-only">Actions</span></th></tr></thead>

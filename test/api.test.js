@@ -174,6 +174,12 @@ test('Recruitment MIS applies filters, keeps company applications distinct, and 
   assert.equal(response.json.summary.pending, 1);
   assert.equal(response.json.rows.length, 1);
 
+  const noActivityCompany = `No MIS activity ${Date.now()}`;
+  const noActivity = await call('GET', `/api/ta-mis?company=${encodeURIComponent(noActivityCompany)}&date=${date}`);
+  assert.equal(noActivity.status, 200);
+  assert.deepEqual(noActivity.json.rows, [], 'directory recruiters without matching activity are not shown');
+  assert.equal(noActivity.json.summary.cvShared, 0);
+
   const exported = await fetch(`${base}/api/ta-export.xlsx?report=mis&${filters}`, { headers: { cookie } });
   assert.equal(exported.status, 200);
   assert.match(exported.headers.get('content-type'), /spreadsheetml/);
@@ -234,6 +240,8 @@ test('Recruitment Tracker filters dated activity, saves targets, and exports wee
   assert.equal(tracker.summary.interviewsConducted, 1, 'completed interview rounds use their actual dates');
   assert.equal(tracker.rows[0].weeklyCvTarget, 5);
   assert.equal(tracker.rows[0].monthlyCvTarget, 12);
+  assert.equal(tracker.rows[0].cvTarget, Object.values(tracker.cvTargetsByDate).reduce((total, target) => total + target, 0));
+  assert.notEqual(tracker.rows[0].cvTarget, tracker.rows[0].weeklyCvTarget, 'automatic schedule targets are independent of legacy manual targets');
   const actualCompletionDay = await call('GET', `/api/ta-recruitment-tracker?${new URLSearchParams({
     startDate: dateKey(2), endDate: dateKey(2), recruiter, company: application.company
   })}`);
@@ -246,20 +254,21 @@ test('Recruitment Tracker filters dated activity, saves targets, and exports wee
   const weeklyWorkbook = XLSX.read(Buffer.from(await weeklyExport.arrayBuffer()), { type: 'buffer' });
   assert.ok(weeklyWorkbook.SheetNames.includes('Daily Breakdown'));
   const weeklyRows = XLSX.utils.sheet_to_json(weeklyWorkbook.Sheets['Weekly Tracker'], { header: 1, defval: '' });
-  assert.deepEqual(weeklyRows[7].slice(0, 2), ['CVs Shared', 1]);
+  const weeklyCvTotal = weeklyRows.find(row => row[0] === 'CVs Shared');
+  assert.deepEqual(weeklyCvTotal.slice(0, 2), ['CVs Shared', 1]);
   const dailyRows = XLSX.utils.sheet_to_json(weeklyWorkbook.Sheets['Daily Breakdown'], { header: 1, defval: '' });
-  const overallDailyShares = dailyRows.find(row => row[0] === 'Overall totals' && row[1] === 'CV Shared');
-  assert.equal(overallDailyShares.at(-1), 1);
+  const overallDailyShares = dailyRows.find(row => row[0] === 'Overall totals' && row[1] === 'CV Shared (actual / target)');
+  assert.equal(overallDailyShares.at(-1), `1 / ${tracker.summary.cvTarget}`);
 
   const monthlyExport = await fetch(`${base}/api/ta-export.xlsx?report=tracker&view=monthly&${filters}`, { headers: { cookie } });
   assert.equal(monthlyExport.status, 200);
   const monthlyWorkbook = XLSX.read(Buffer.from(await monthlyExport.arrayBuffer()), { type: 'buffer' });
   assert.ok(monthlyWorkbook.SheetNames.includes('Weekly Breakdown'));
   const monthlyRows = XLSX.utils.sheet_to_json(monthlyWorkbook.Sheets['Monthly Tracker'], { header: 1, defval: '' });
-  assert.deepEqual(monthlyRows[7].slice(0, 2), weeklyRows[7].slice(0, 2));
+  assert.deepEqual(monthlyRows.find(row => row[0] === 'CVs Shared').slice(0, 2), weeklyCvTotal.slice(0, 2));
   const monthlyBreakdownRows = XLSX.utils.sheet_to_json(monthlyWorkbook.Sheets['Weekly Breakdown'], { header: 1, defval: '' });
-  const overallMonthlyShares = monthlyBreakdownRows.find(row => row[0] === 'Overall totals' && row[1] === 'CV Shared');
-  assert.equal(overallMonthlyShares.at(-1), 1);
+  const overallMonthlyShares = monthlyBreakdownRows.find(row => row[0] === 'Overall totals' && row[1] === 'CV Shared (actual / target)');
+  assert.equal(overallMonthlyShares.at(-1), `1 / ${tracker.summary.cvTarget}`);
 
   const adminCookie = cookie;
   assert.equal((await call('PUT', `/api/ta-recruiters/${recruiterRecord.id}/account`, {

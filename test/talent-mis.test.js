@@ -208,3 +208,62 @@ test('calendar breakdown uses real Monday-to-Saturday weeks, including fifth and
     ['2026-03-09', '2026-03-14']
   ]);
 });
+
+test('CV targets follow the weekday and Saturday schedule for weekly and monthly ranges', () => {
+  const monthly = buildRecruitmentMis({
+    now: today,
+    recruiters: [{ name: 'Asha' }, { name: 'Bala' }],
+    filters: { startDate: '2026-10-01', endDate: '2026-10-31' }
+  });
+  assert.deepEqual(
+    ['2026-10-03', '2026-10-10', '2026-10-17', '2026-10-24', '2026-10-31', '2026-10-04']
+      .map(date => monthly.cvTargetsByDate[date]),
+    [2, 0, 2, 0, 4, 0]
+  );
+  assert.equal(monthly.rows.find(row => row.recruiter === 'Asha').cvTarget, 96);
+  assert.equal(monthly.summary.cvTarget, 192);
+
+  const weekly = buildRecruitmentMis({
+    now: today,
+    recruiters: [{ name: 'Asha' }],
+    filters: { startDate: '2026-10-26', endDate: '2026-10-31', excludeSunday: true }
+  });
+  assert.equal(weekly.rows[0].cvTarget, 24);
+  assert.equal(weekly.summary.cvTarget, 24);
+});
+
+test('excludes import artifacts from recruiter rows without losing attributed activity', () => {
+  const report = buildRecruitmentMis({
+    now: today,
+    recruiters: [
+      { name: 'Asha' },
+      { name: '22-11-2024' },
+      { name: 'A +91 8368707461 annuseepal@example.test' },
+      { name: 'Awaiting confirmation' }
+    ],
+    cvShares: [{
+      company: 'Acme', role: 'Engineer', candidateName: 'Jordan Lee',
+      recruiter: '22-11-2024', sharedAt: '2026-03-10'
+    }]
+  });
+
+  assert.deepEqual(report.rows.map(row => row.recruiter), ['Asha', 'Unassigned']);
+  assert.equal(report.summary.cvShared, 1);
+  assert.equal(report.rows.find(row => row.recruiter === 'Unassigned').cvShared, 1);
+});
+
+test('MIS can omit directory recruiters with no activity in the selected report period', () => {
+  const records = {
+    now: today,
+    recruiters: [{ name: 'Priyasi' }, { name: 'Rashi' }],
+    cvShares: [{
+      company: 'Acme', role: 'Engineer', candidateName: 'Jordan Lee',
+      recruiter: 'Rashi', sharedAt: '2026-03-10'
+    }],
+    filters: { date: '2026-03-15' }
+  };
+  const report = buildRecruitmentMis({ ...records, includeInactiveRecruiters: false });
+
+  assert.deepEqual(report.rows, []);
+  assert.equal(report.summary.cvShared, 0);
+});

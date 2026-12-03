@@ -45,6 +45,7 @@ test('imports candidate and weekly sheets with exact duplicate safety and distin
   const jordan = db.candidates.find(candidate => candidate.name === 'Jordan Lee');
   assert.equal(jordan.interviews.length, 2, 'separate interview rounds remain separate; an exact repeated row is skipped');
   assert.equal(jordan.interviews[0].date, '2024-10-03', 'a date separator applies to the rows immediately above it');
+  assert.equal(jordan.interviews[0].recruiter, 'Alex', 'headed interview imports read recruiter from the Recruiter column');
   assert.ok(db.candidates.some(candidate => candidate.name === 'Sam Patel'), 'hidden sourcing sheet is imported');
   assert.equal(report.duplicatesSkipped, 1);
   assert.equal(report.worksheets.find(sheet => sheet.type === 'weekly').archived, true);
@@ -82,11 +83,40 @@ test('imports headerless Joined Offered rows in the standard eight-column order'
   const [candidate] = db.candidates;
 
   assert.equal(candidate.name, 'Vineet Saini');
-  assert.equal(candidate.recruiter, 'Priyasi');
+  assert.equal(candidate.recruiter, '', 'the first positional value is not treated as a recruiter without a Recruiter/TA Name header');
   assert.equal(candidate.company, 'Automat');
   assert.equal(candidate.doj, '2026-05-25');
   assert.equal(candidate.remarks, 'Offered Accepted 23 Fixed and 3 Lakh Variable');
   assert.equal(report.candidatesCreated, 1);
+});
+
+test('imports CV shares without assigning a positional value as recruiter when no recruiter header exists', () => {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['2026-10-01', 'Asha', '10:00 AM', 'Acme', 'Engineer', 'Jordan Lee', 'Engineer', 'Pune', 'Hybrid', '5 years', 'Northwind', '8 LPA', '10 LPA', '30 days', '', '9876543210', 'jordan@example.test']
+  ]), 'CV Shared');
+
+  const db = { candidates: [], taCvShares: [], taHistoricalImports: [] };
+  importWorkbook(db, XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), ['CV Shared'], 'cv-shares.xlsx');
+
+  assert.equal(db.taCvShares[0].candidateName, 'Jordan Lee');
+  assert.equal(db.taCvShares[0].company, 'Acme');
+  assert.equal(db.taCvShares[0].recruiter, '');
+});
+
+test('does not infer interview recruiter from another column when the recruiter header is absent', () => {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['Candidate', 'Company', 'Profile', 'Interview Date', 'Mode', 'Time', 'Candidate Status', 'Client Status', 'Contact Details', 'Remarks'],
+    ['Jordan Lee', 'Acme', 'Engineer', '2024-10-04', 'Video', '09:00', 'Interviewed', 'Feedback pending', 'jordan@example.test', 'Round notes']
+  ]), 'Interview Tracker');
+  const db = { candidates: [], taHistoricalImports: [] };
+  importWorkbook(db, XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), ['Interview Tracker'], 'interviews.xlsx');
+  const candidate = db.candidates[0];
+
+  assert.equal(candidate.name, 'Jordan Lee');
+  assert.equal(candidate.company, 'Acme');
+  assert.equal(candidate.recruiter, '');
 });
 
 test('reimporting an already imported workbook checks its rows without duplicating archive or candidate rows', () => {
