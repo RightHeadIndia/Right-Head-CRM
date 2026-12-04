@@ -1222,11 +1222,9 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       ['CV Shortlisted', ['cvShortlisted']],
       ['Interview Shortlisted', ['interviewShortlisted']],
       ['Interviews Conducted', ['interviewsConducted']],
-      ['Interview Applications', ['interviewApplications']],
-      ['Shortlisted', ['shortlisted']],
       ['Selected / Offered', ['selected', 'offered']],
-      ['Joined', ['joined']],
-      ['Rejected', ['rejected']]
+      ['CV Rejected', ['cvRejected']],
+      ['Interview Rejected', ['interviewRejected']]
     ];
     const targetValue = row => Number.isInteger(row.cvTarget) && row.cvTarget >= 0 ? row.cvTarget : null;
     const achievement = (actual, target) => target ? `${Math.round(actual / target * 100)}%` : 'N/A';
@@ -1243,13 +1241,11 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       ['CV Shortlisted', report.summary.cvShortlisted],
       ['Interview Shortlisted', report.summary.interviewShortlisted],
       ['Interviews Conducted', report.summary.interviewsConducted],
-      ['Interview Applications', report.summary.interviewApplications],
-      ['Shortlisted', report.summary.shortlisted],
       ['Selected / Offered', `${report.summary.selected} / ${report.summary.offered}`],
-      ['Joined', report.summary.joined],
-      ['Rejected', report.summary.rejected],
+      ['CV Rejected', report.summary.cvRejected],
+      ['Interview Rejected', report.summary.interviewRejected],
       [],
-      ['Recruiter', 'CV Shared', 'CV Target', 'Achievement %', 'Remaining Target', 'CV Shortlisted', 'Interview Shortlisted', 'Interviews Conducted', 'Interview Applications', 'Shortlisted', 'Selected / Offered', 'Joined', 'Rejected']
+      ['Recruiter', 'CV Shared', 'CV Target', 'Achievement %', 'Remaining Target', 'CV Shortlisted', 'Interview Shortlisted', 'Interviews Conducted', 'Selected / Offered', 'CV Rejected', 'Interview Rejected']
     ];
     const totalTarget = report.rows.reduce((sum, row) => sum + (targetValue(row) || 0), 0);
     const totalTargetConfigured = report.rows.some(row => targetValue(row) !== null);
@@ -1257,19 +1253,19 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       'Overall totals', report.summary.cvShared, totalTargetConfigured ? totalTarget : 'N/A',
       achievement(report.summary.cvShared, totalTarget),
       totalTargetConfigured ? Math.max(0, totalTarget - report.summary.cvShared) : 'N/A',
-      report.summary.cvShortlisted, report.summary.interviewShortlisted, report.summary.interviewsConducted, report.summary.interviewApplications, report.summary.shortlisted,
-      `${report.summary.selected} / ${report.summary.offered}`, report.summary.joined, report.summary.rejected
+      report.summary.cvShortlisted, report.summary.interviewShortlisted, report.summary.interviewsConducted,
+      `${report.summary.selected} / ${report.summary.offered}`, report.summary.cvRejected, report.summary.interviewRejected
     ]);
     report.rows.forEach(row => {
       const target = targetValue(row);
       summaryRows.push([
         row.recruiter, row.cvShared, target === null ? 'N/A' : target, achievement(row.cvShared, target),
         target === null ? 'N/A' : Math.max(0, target - row.cvShared), row.cvShortlisted, row.interviewShortlisted, row.interviewsConducted,
-        row.interviewApplications, row.shortlisted, `${row.selected} / ${row.offered}`, row.joined, row.rejected
+        `${row.selected} / ${row.offered}`, row.cvRejected, row.interviewRejected
       ]);
     });
     const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
-    summarySheet['!cols'] = [{ wch: 28 }, { wch: 15 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 20 }, { wch: 22 }, { wch: 22 }, { wch: 15 }, { wch: 20 }, { wch: 12 }, { wch: 12 }];
+    summarySheet['!cols'] = [{ wch: 28 }, { wch: 15 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 20 }, { wch: 22 }, { wch: 20 }, { wch: 16 }, { wch: 20 }];
     XLSX.utils.book_append_sheet(workbook, summarySheet, view === 'weekly' ? 'Weekly Tracker' : 'Monthly Tracker');
 
     const from = new Date(`${filters.startDate}T00:00:00Z`), through = new Date(`${filters.endDate}T00:00:00Z`);

@@ -464,6 +464,23 @@ footer { font-size:12px; }
 .mis-table tfoot th,.mis-table tfoot td { border-top:2px solid var(--line); background:var(--surface-muted); color:var(--ink); font-weight:750; white-space:nowrap; }
 .mis-table tfoot th { text-align:left; }
 .mis-table-wrap > .empty-state { margin:0 12px 12px; }
+.mis-issues-guide { margin:0 22px 12px; padding:12px 15px; border:1px solid var(--line); border-radius:8px; background:var(--surface-muted); color:var(--muted); font-size:11px; line-height:1.55; }
+.recruitment-mis-panel > h3 { margin:18px 22px 10px; text-align:left; }
+.mis-issues-guide p { margin:0 0 6px; }
+.mis-issues-guide strong { color:var(--ink); }
+.mis-issues-guide ul { display:flex; flex-wrap:wrap; gap:5px 28px; margin:0; padding-left:18px; }
+.mis-issues-count { margin:0 22px 8px; color:var(--muted); font-size:10px; }
+.mis-issues-wrap { max-height:65vh; overflow:auto; }
+.mis-issues-table { width:100%; min-width:1325px; table-layout:fixed; }
+.mis-issues-table col.issue-candidate { width:150px; }
+.mis-issues-table col.issue-company { width:180px; }
+.mis-issues-table col.issue-position { width:160px; }
+.mis-issues-table col.issue-recruiter { width:115px; }
+.mis-issues-table col.issue-details { width:430px; }
+.mis-issues-table col.issue-date { width:120px; }
+.mis-issues-table col.issue-source { width:170px; }
+.mis-issues-table th,.mis-issues-table td { white-space:normal; overflow-wrap:anywhere; vertical-align:top; line-height:1.45; }
+.mis-issues-table td:nth-child(5) { color:var(--muted); }
 .interview-completion-select { min-width:116px; max-width:142px; height:32px; }
 .interview-completed-date { display:block; width:100%; min-width:128px; height:30px; margin-top:5px; padding:0 6px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); font-size:10px; }
 .interview-completed-date:disabled { opacity:.55; cursor:not-allowed; }
@@ -476,6 +493,8 @@ footer { font-size:12px; }
   .mis-metric span { min-height:0; }
   .mis-data-quality { margin:0 15px 10px; }
   .mis-table-wrap { margin:0 15px 16px; }
+  .mis-issues-guide { margin:0 15px 10px; }
+  .recruitment-mis-panel > h3 { margin:16px 15px 9px; }
 }
 .recruitment-tracker-panel { overflow:hidden; }
 .tracker-period-switch { display:flex; gap:4px; margin:0 22px 14px; padding:4px; width:max-content; border:1px solid var(--line); border-radius:8px; background:var(--surface-muted); }

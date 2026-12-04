@@ -7,7 +7,7 @@
 <title>Talent Acquisition | Right Head HR Consultants</title>
 <link rel="icon" type="image/png" href="Right head Logo.png">
 <script src="theme.js"></script>
-<link rel="stylesheet" href="talent.css">
+<link rel="stylesheet" href="talent.css?v=20261204-mis-issues-alignment">
 </head>
 <body>
 <header class="topbar">
@@ -102,10 +102,10 @@
       </div>
       <div id="trackerMessage" class="weekly-message" role="status" hidden></div>
       <p id="trackerDataQuality" class="mis-data-quality" role="status"></p>
-      <p class="tracker-definition-note">CV sharing target per recruiter: 4 on weekdays; 2 on 1st/3rd/5th Saturdays; and 0 on 2nd/4th/6th Saturdays and Sundays. Actuals use activity dates; Sundays are excluded from totals. CV Shortlisted counts CV Shared records whose CV stage is Shortlisted; Interview Shortlisted counts candidates who are Shortlisted for TI or shortlisted in interview/candidate records.</p>
+      <p class="tracker-definition-note">CV sharing target per recruiter: 4 on weekdays; 2 on 1st/3rd/5th Saturdays; and 0 on 2nd/4th/6th Saturdays and Sundays. Actuals use activity dates; Sundays are excluded from totals. CV Shortlisted counts shortlisted CV share records by CV shared date; CV Rejected counts CV shares that are not shortlisted, by CV shared date. Interview Shortlisted and Interview Rejected come from Candidate Status in interview records, dated by the interview row. Interviews Conducted uses actual completion dates. Selected / Offered comes from candidate outcome dates.</p>
       <div id="trackerMetrics" class="mis-metrics tracker-metrics" aria-label="Recruitment tracker summary"></div>
       <div id="trackerMetricDetails" class="tracker-metric-details" hidden></div>
-      <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>CV Shortlisted</th><th>Interview Shortlisted</th><th>Interviews Conducted</th><th>Shortlisted</th><th>Selected / Offered</th><th>Joined</th><th>Rejected</th></tr></thead><tbody id="trackerRows"></tbody><tfoot id="trackerTotals"></tfoot></table><div id="trackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
+      <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>CV Shortlisted</th><th>Interview Shortlisted</th><th>Interviews Conducted</th><th>Selected / Offered</th><th>CV Rejected</th><th>Interview Rejected</th></tr></thead><tbody id="trackerRows"></tbody><tfoot id="trackerTotals"></tfoot></table><div id="trackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
       <details id="weeklyBreakdown" class="tracker-breakdown">
         <summary>Daily Breakdown</summary>
         <div class="table-wrap tracker-breakdown-wrap"><table class="tracker-breakdown-table"><thead id="weeklyBreakdownHead"></thead><tbody id="weeklyBreakdownRows"></tbody></table></div>
@@ -133,13 +133,22 @@
   </section>
   <section class="tracker-view" id="recruitersView" hidden>
     <section class="candidate-panel recruitment-mis-panel">
-      <div class="panel-heading"><div><h2>Recruitment MIS</h2><p>The recruiter and date filters above apply. Filter company here to review company-wise applications.</p></div><div class="filters mis-filters"><label>Company<select id="misCompanyFilter"><option value="">All companies</option></select></label><button class="primary-button" type="button" id="exportRecruitmentMis">Excel export</button></div></div>
-      <div id="misMetrics" class="mis-metrics" aria-label="Recruitment management metrics"></div>
-      <p id="misDataQuality" class="mis-data-quality" role="status"></p>
+      <div class="panel-heading"><div><h2>Recruitment MIS</h2><p>Choose a reporting period, recruiter, and company here. The date filters above also apply. Cards and recruiter totals match Recruitment Tracker.</p></div><button class="primary-button" type="button" id="exportRecruitmentMis">Excel export</button></div>
+      <div class="tracker-period-switch" role="tablist" aria-label="MIS reporting period"><button type="button" role="tab" aria-selected="true" data-mis-period="weekly">Weekly</button><button type="button" role="tab" aria-selected="false" data-mis-period="monthly">Monthly</button></div>
+      <div class="tracker-filter-bar mis-tracker-controls">
+        <div id="misWeeklyControls" class="tracker-period-controls"><button id="misPreviousWeek" class="secondary-button" type="button" aria-label="Previous week">‹</button><label>Week starting Monday<input id="misWeekStart" type="date"></label><button id="misNextWeek" class="secondary-button" type="button" aria-label="Next week">›</button><strong id="misWeekRange" class="tracker-date-range"></strong></div>
+        <div id="misMonthlyControls" class="tracker-period-controls" hidden><button id="misPreviousMonth" class="secondary-button" type="button" aria-label="Previous month">‹</button><label>Month<select id="misMonth"><option value="01">January</option><option value="02">February</option><option value="03">March</option><option value="04">April</option><option value="05">May</option><option value="06">June</option><option value="07">July</option><option value="08">August</option><option value="09">September</option><option value="10">October</option><option value="11">November</option><option value="12">December</option></select></label><label>Year<select id="misYear"></select></label><button id="misNextMonth" class="secondary-button" type="button" aria-label="Next month">›</button><strong id="misMonthRange" class="tracker-date-range"></strong></div>
+        <label>Recruiter<select id="misRecruiterFilter"><option value="">All recruiters</option></select></label>
+        <label>Company<select id="misCompanyFilter"><option value="">All companies</option></select></label>
+      </div>
+      <div id="misTrackerDataQuality" class="mis-data-quality" role="status"></div>
+      <div id="misTrackerMetrics" class="mis-metrics tracker-metrics" aria-label="Recruitment tracker summary"></div>
+      <div id="misTrackerMetricDetails" class="tracker-metric-details" hidden></div>
+      <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>CV Shortlisted</th><th>Interview Shortlisted</th><th>Interviews Conducted</th><th>Selected / Offered</th><th>CV Rejected</th><th>Interview Rejected</th></tr></thead><tbody id="misTrackerRows"></tbody><tfoot id="misTrackerTotals"></tfoot></table><div id="misTrackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
       <h3>Data Issues</h3>
-      <div class="table-wrap mis-table-wrap"><table class="mis-table"><thead><tr><th>Candidate</th><th>Company</th><th>Position</th><th>Recruiter</th><th>Reason</th><th>Date</th><th>Source</th></tr></thead><tbody id="misDataIssueRows"></tbody></table><p id="misDataIssuesEmpty" class="empty-state compact" hidden>No data issues for these filters.</p></div>
-      <h3>Recruiter totals</h3>
-      <div class="table-wrap mis-table-wrap"><table class="mis-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>Interviews Conducted</th><th>Shortlisted</th><th>Selected</th><th>Offered</th><th>Joined</th><th>Pending</th><th>Rejected</th><th>Other / In Progress</th></tr></thead><tbody id="misRecruiterRows"></tbody><tfoot id="misRecruiterTotals"></tfoot></table><div id="misEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the company, recruiter, or date filters.</p></div></div>
+      <div class="mis-issues-guide"><p><strong>What this list means:</strong> It shows source records that need attention; rows are diagnostics, not extra candidates.</p><ul><li><strong>Not linked:</strong> candidate, company, or position could not be matched to a CV share. The record may still appear in a Tracker count based on its source section.</li><li><strong>Missing date:</strong> the record has no usable event date, so it cannot be assigned to a week or month.</li><li><strong>Ambiguous:</strong> the record could belong to more than one application, so the MIS cannot safely assign it.</li></ul></div>
+      <p id="misDataIssueCount" class="mis-issues-count" aria-live="polite"></p>
+      <div class="table-wrap mis-table-wrap mis-issues-wrap"><table class="mis-table mis-issues-table"><colgroup><col class="issue-candidate"><col class="issue-company"><col class="issue-position"><col class="issue-recruiter"><col class="issue-details"><col class="issue-date"><col class="issue-source"></colgroup><thead><tr><th>Candidate</th><th>Company</th><th>Position</th><th>Recruiter</th><th>Issue details</th><th>Event date</th><th>Source section</th></tr></thead><tbody id="misDataIssueRows"></tbody></table><p id="misDataIssuesEmpty" class="empty-state compact" hidden>No data issues for these filters.</p></div>
     </section>
   </section>
   <section class="tracker-view" id="importhistoryView" hidden>
@@ -277,6 +286,6 @@
   </form>
 </dialog>
 <script src="/vendor/xlsx.full.min.js"></script>
-<script src="talent.js"></script>
+<script src="talent.js?v=20261204-mis-issues-layout"></script>
 </body>
 </html>
