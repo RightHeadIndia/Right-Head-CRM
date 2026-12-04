@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { dateKey } = require('../lib/talent-mis');
 
 const PASSWORD = 'test-password-123456';
 const CRM_PASSWORD = 'crm-login-password-123456';
@@ -144,10 +145,10 @@ test('Recruitment MIS applies filters, keeps company applications distinct, and 
   assert.equal(talentLogin.status, 200);
   cookie = talentLogin.headers.get('set-cookie').split(';')[0];
 
-  const date = new Date().toISOString().slice(0, 10);
+  const date = dateKey(new Date());
   const cvShare = {
     sharedAt: date, recruiter: 'MIS API Recruiter', candidateName: 'MIS API Candidate',
-    email: 'mis-api@example.test', role: 'Engineer', cvStage: 'Awaiting feedback',
+    email: 'mis-api@example.test', role: 'Engineer', cvStage: 'Offer released',
     selectedAt: date, offeredAt: date
   };
   const createdShares = [];
@@ -158,7 +159,7 @@ test('Recruitment MIS applies filters, keeps company applications distinct, and 
   }
   const candidate = await call('POST', '/api/candidates', {
     name: 'MIS API Candidate', email: 'mis-api@example.test', role: 'Engineer',
-    company: 'Acme MIS', recruiter: 'MIS API Recruiter', stage: 'Interview',
+    company: 'Acme MIS', recruiter: 'MIS API Recruiter', stage: 'Offer',
     interviews: [
       { id: 'mis-acme-complete', date, company: 'Acme MIS', role: 'Engineer', recruiter: 'MIS API Recruiter', completionStatus: 'Completed' },
       { id: 'mis-beta-complete', date, company: 'Beta MIS', role: 'Engineer', recruiter: 'MIS API Recruiter', completionStatus: 'Completed' },
@@ -172,10 +173,19 @@ test('Recruitment MIS applies filters, keeps company applications distinct, and 
   assert.equal(response.status, 200);
   assert.equal(response.json.summary.cvShared, 1, 'duplicate shares of one application count once');
   assert.equal(response.json.summary.interviewsConducted, 1, 'scheduled interview is excluded');
-  assert.equal(response.json.summary.selected, 1);
+  assert.equal(response.json.summary.selected, 0);
   assert.equal(response.json.summary.offered, 1);
-  assert.equal(response.json.summary.pending, 1);
+  assert.equal(response.json.summary.pending, 0);
+  assert.equal(response.json.summary.other, 0);
   assert.equal(response.json.rows.length, 1);
+  assert.equal(
+    response.json.summary.pending + response.json.summary.rejected + response.json.summary.selected
+      + response.json.summary.offered + response.json.summary.joined + response.json.summary.other,
+    response.json.summary.cvShared
+  );
+  for (const metric of ['cvShared', 'interviewsConducted', 'shortlisted', 'selected', 'offered', 'joined', 'pending', 'rejected', 'other']) {
+    assert.equal(response.json.rows.reduce((total, row) => total + row[metric], 0), response.json.summary[metric]);
+  }
 
   const noActivityCompany = `No MIS activity ${Date.now()}`;
   const noActivity = await call('GET', `/api/ta-mis?company=${encodeURIComponent(noActivityCompany)}&date=${date}`);
@@ -189,7 +199,15 @@ test('Recruitment MIS applies filters, keeps company applications distinct, and 
   const XLSX = require('xlsx');
   const workbook = XLSX.read(Buffer.from(await exported.arrayBuffer()), { type: 'buffer' });
   const rows = XLSX.utils.sheet_to_json(workbook.Sheets['Recruitment MIS'], { header: 1, defval: '' });
-  assert.deepEqual(rows[16], ['Overall totals', 1, 1, 0, '1 / 1', 0, 1, 0]);
+  assert.deepEqual(rows[17], ['Overall totals', 1, 1, 0, 0, 1, 0, 0, 0, 0]);
+  assert.deepEqual(rows[16], ['Recruiter', 'CV Shared', 'Interviews Conducted', 'Shortlisted', 'Selected', 'Offered', 'Joined', 'Pending', 'Rejected', 'Other / In Progress']);
+  assert.deepEqual(rows[18], [
+    response.json.rows[0].recruiter, response.json.rows[0].cvShared, response.json.rows[0].interviewsConducted,
+    response.json.rows[0].shortlisted, response.json.rows[0].selected, response.json.rows[0].offered,
+    response.json.rows[0].joined, response.json.rows[0].pending, response.json.rows[0].rejected, response.json.rows[0].other
+  ]);
+  assert.equal(XLSX.utils.sheet_to_json(workbook.Sheets['Data Issues'], { header: 1, defval: '' }).length - 1, response.json.dataIssues.length);
+  assert.ok(workbook.Sheets['Data Issues']);
 
   assert.equal((await call('DELETE', `/api/candidates/${candidate.json.id}`)).status, 200);
   for (const share of createdShares) assert.equal((await call('DELETE', `/api/ta-cv-shares/${share.id}`)).status, 200);
@@ -215,8 +233,9 @@ test('Recruitment Tracker filters dated activity, saves targets, and exports wee
     company: 'Tracker API Company', role: 'Engineer', candidateName: 'Tracker API Candidate',
     email: 'tracker-api@example.test', recruiter
   };
-  const share1 = await call('POST', '/api/ta-cv-shares', { ...application, sharedAt: dateKey(0) });
-  const share2 = await call('POST', '/api/ta-cv-shares', { ...application, sharedAt: dateKey(1) });
+  const shortlist = { cvStage: 'Shortlisted for TI', shortlistedAt: dateKey(2) };
+  const share1 = await call('POST', '/api/ta-cv-shares', { ...application, ...shortlist, sharedAt: dateKey(0) });
+  const share2 = await call('POST', '/api/ta-cv-shares', { ...application, ...shortlist, sharedAt: dateKey(1) });
   assert.equal(share1.status, 201);
   assert.equal(share2.status, 201);
   const candidate = await call('POST', '/api/candidates', {
@@ -240,7 +259,11 @@ test('Recruitment Tracker filters dated activity, saves targets, and exports wee
   assert.equal((await call('GET', `/api/ta-recruitment-tracker?${filters}`)).status, 200);
   const tracker = (await call('GET', `/api/ta-recruitment-tracker?${filters}`)).json;
   assert.equal(tracker.summary.cvShared, 1, 'repeat CV shares for one application count once in the period');
+  assert.equal(tracker.summary.cvShortlisted, 1, 'repeat shortlist events for one application count once');
   assert.equal(tracker.summary.interviewsConducted, 1, 'completed interview rounds use their actual dates');
+  assert.equal(tracker.summary.interviewApplications, 1, 'completed rounds count as one linked application');
+  assert.equal(tracker.rows[0].cvShortlisted, 1);
+  assert.equal(tracker.rows[0].interviewApplications, 1);
   assert.equal(tracker.rows[0].weeklyCvTarget, 5);
   assert.equal(tracker.rows[0].monthlyCvTarget, 12);
   assert.equal(tracker.rows[0].cvTarget, Object.values(tracker.cvTargetsByDate).reduce((total, target) => total + target, 0));
@@ -249,6 +272,8 @@ test('Recruitment Tracker filters dated activity, saves targets, and exports wee
     startDate: dateKey(0), endDate: dateKey(5), date: dateKey(2), recruiter, company: application.company
   })}`);
   assert.equal(actualCompletionDay.json.summary.interviewsConducted, 1);
+  assert.equal(actualCompletionDay.json.summary.cvShortlisted, 1);
+  assert.equal(actualCompletionDay.json.summary.interviewApplications, 1);
   assert.equal(actualCompletionDay.json.summary.cvShared, 0);
   assert.equal(actualCompletionDay.json.filters.date, dateKey(2), 'the global date filter intersects the tracker week');
   assert.deepEqual(Object.keys(actualCompletionDay.json.cvTargetsByDate), [dateKey(2)]);
@@ -265,6 +290,8 @@ test('Recruitment Tracker filters dated activity, saves targets, and exports wee
   const weeklyRows = XLSX.utils.sheet_to_json(weeklyWorkbook.Sheets['Weekly Tracker'], { header: 1, defval: '' });
   const weeklyCvTotal = weeklyRows.find(row => row[0] === 'CVs Shared');
   assert.deepEqual(weeklyCvTotal.slice(0, 2), ['CVs Shared', 1]);
+  assert.deepEqual(weeklyRows.find(row => row[0] === 'CV Shortlisted').slice(0, 2), ['CV Shortlisted', 1]);
+  assert.deepEqual(weeklyRows.find(row => row[0] === 'Interview Applications').slice(0, 2), ['Interview Applications', 1]);
   const dailyRows = XLSX.utils.sheet_to_json(weeklyWorkbook.Sheets['Daily Breakdown'], { header: 1, defval: '' });
   const overallDailyShares = dailyRows.find(row => row[0] === 'Overall totals' && row[1] === 'CV Shared (actual / target)');
   assert.equal(overallDailyShares.at(-1), `1 / ${tracker.summary.cvTarget}`);

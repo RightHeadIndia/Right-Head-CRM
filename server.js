@@ -10,7 +10,7 @@ const { openDatabase: openSQLiteDatabase, readDatabase: readSQLiteDatabase, writ
 const { openDatabase: openPostgresDatabase, readDatabase: readPostgresDatabase, readFreshDatabase: readFreshPostgresDatabase, writeDatabase: writePostgresDatabase, readRecord: readPostgresRecord, updateRecords: updatePostgresRecords, flush, closeDatabase, tryAdvisoryLock } = require('./lib/database-postgres');
 const { waitForPostgresWrites } = require('./lib/postgres-response-barrier');
 const { importWorkbook: importHistoricalWorkbook, rebuildWorkbook: rebuildHistoricalWorkbook, dateOnly } = require('./lib/talent-history-import');
-const { buildRecruitmentMis, filtersFrom: talentMisFiltersFrom, calendarWeeks } = require('./lib/talent-mis');
+const { buildRecruitmentMisReport, buildRecruitmentTracker, filtersFrom: talentMisFiltersFrom, dateKey: talentMisDateKey, calendarWeeks } = require('./lib/talent-mis');
 
 const PORT = process.env.PORT || 3000;
 const APP_PASSWORD = process.env.APP_PASSWORD || '';
@@ -374,7 +374,7 @@ function candidateImportStage(stage) {
   return 'Screening';
 }
 const CV_SHARE_STAGES = [
-  'Shared with client', 'Awaiting feedback', 'Shortlisted for TI', 'Interview scheduled',
+  'Shared with client', 'Awaiting feedback', 'Shortlisted', 'Shortlisted for TI', 'Interview scheduled',
   'Interview completed', 'Selected', 'Offer released', 'Joined', 'Not shortlisted',
   'Rejected', 'On hold', 'Withdrawn', 'Dropped'
 ];
@@ -997,7 +997,14 @@ app.post('/api/ta-cv-shares', asyncRoute(async (req, res) => {
   const { clean, error } = cleanCvShareInput(account ? { ...req.body, recruiter: account.name } : req.body);
   if (error) return res.status(400).json({ error });
   db.taCvShares ||= [];
-  const record = { id: uid(), ...clean, imported: false, createdAt: now(), updatedAt: now() };
+  const stageHistory = clean.cvStage
+    ? [{
+      stage: clean.cvStage,
+      at: clean.shortlistedAt || clean.selectedAt || clean.offeredAt || clean.joinedAt || clean.rejectedAt || now(),
+      recruiter: clean.recruiter || ''
+    }]
+    : [];
+  const record = { id: uid(), ...clean, ...(stageHistory.length ? { cvStageHistory: stageHistory } : {}), imported: false, createdAt: now(), updatedAt: now() };
   db.taCvShares.push(record); save(db); await flush(database); res.status(201).json(record);
 }));
 app.post('/api/ta-cv-shares/import', asyncRoute(async (req, res) => {
@@ -1121,8 +1128,7 @@ app.get('/api/ta-imports/:id.xlsx', (req, res) => {
 });
 function recruitmentMisFilters(query) {
   const date = String(query.date || ''), month = String(query.month || ''), year = String(query.year || '');
-  const parsedDate = date ? new Date(`${date}T00:00:00Z`) : null;
-  const dateIsValid = !date || (/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === date);
+  const dateIsValid = !date || Boolean(talentMisDateKey(date));
   if (!dateIsValid) return { error: 'Choose a valid date for the Recruitment MIS filter.' };
   if (month && !/^(0[1-9]|1[0-2])$/.test(month)) return { error: 'Choose a valid month for the Recruitment MIS filter.' };
   if (year && !/^\d{4}$/.test(year)) return { error: 'Choose a valid year for the Recruitment MIS filter.' };
@@ -1150,10 +1156,8 @@ app.get('/api/ta-mis', asyncRoute(async (req, res) => {
   const db = await loadFresh(['candidates', 'taCvShares', 'taRecruiters']);
   const account = recruiterOnly(req, res, db); if (account === false) return;
   const filters = { ...parsed.filters, recruiter: account?.name || parsed.filters.recruiter };
-  const candidates = account ? db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : db.candidates;
-  const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
   const recruiters = account ? [account] : db.taRecruiters;
-  const { activities, ...report } = buildRecruitmentMis({ candidates, cvShares, recruiters, filters, includeInactiveRecruiters: false });
+  const report = buildRecruitmentMisReport({ candidates: db.candidates, cvShares: db.taCvShares, recruiters, filters });
   res.json(report);
 }));
 app.get('/api/ta-recruitment-tracker', asyncRoute(async (req, res) => {
@@ -1164,7 +1168,7 @@ app.get('/api/ta-recruitment-tracker', asyncRoute(async (req, res) => {
   const filters = { ...parsed.filters, recruiter: account?.name || parsed.filters.recruiter };
   const candidates = account ? db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : db.candidates;
   const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
-  res.json(buildRecruitmentMis({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters }));
+  res.json(buildRecruitmentTracker({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters }));
 }));
 app.post('/api/ta-imports', asyncRoute(async (req, res) => {
   const encoded = req.body?.workbookBase64, selected = req.body?.sheets;
@@ -1211,11 +1215,14 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
     const filters = { ...parsed.filters, recruiter: account?.name || parsed.filters.recruiter };
     const candidates = account ? db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : db.candidates;
     const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
-    const report = buildRecruitmentMis({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters });
+    const report = buildRecruitmentTracker({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters });
     const XLSX = require('xlsx'), workbook = XLSX.utils.book_new();
     const metricRows = [
       ['CV Shared (actual / target)', ['cvShared']],
+      ['CV Shortlisted', ['cvShortlisted']],
+      ['Interview Shortlisted', ['interviewShortlisted']],
       ['Interviews Conducted', ['interviewsConducted']],
+      ['Interview Applications', ['interviewApplications']],
       ['Shortlisted', ['shortlisted']],
       ['Selected / Offered', ['selected', 'offered']],
       ['Joined', ['joined']],
@@ -1233,13 +1240,16 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       [],
       ['Metric', 'Total'],
       ['CVs Shared', report.summary.cvShared],
+      ['CV Shortlisted', report.summary.cvShortlisted],
+      ['Interview Shortlisted', report.summary.interviewShortlisted],
       ['Interviews Conducted', report.summary.interviewsConducted],
+      ['Interview Applications', report.summary.interviewApplications],
       ['Shortlisted', report.summary.shortlisted],
       ['Selected / Offered', `${report.summary.selected} / ${report.summary.offered}`],
       ['Joined', report.summary.joined],
       ['Rejected', report.summary.rejected],
       [],
-      ['Recruiter', 'CV Shared', 'CV Target', 'Achievement %', 'Remaining Target', 'Interviews Conducted', 'Shortlisted', 'Selected / Offered', 'Joined', 'Rejected']
+      ['Recruiter', 'CV Shared', 'CV Target', 'Achievement %', 'Remaining Target', 'CV Shortlisted', 'Interview Shortlisted', 'Interviews Conducted', 'Interview Applications', 'Shortlisted', 'Selected / Offered', 'Joined', 'Rejected']
     ];
     const totalTarget = report.rows.reduce((sum, row) => sum + (targetValue(row) || 0), 0);
     const totalTargetConfigured = report.rows.some(row => targetValue(row) !== null);
@@ -1247,19 +1257,19 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       'Overall totals', report.summary.cvShared, totalTargetConfigured ? totalTarget : 'N/A',
       achievement(report.summary.cvShared, totalTarget),
       totalTargetConfigured ? Math.max(0, totalTarget - report.summary.cvShared) : 'N/A',
-      report.summary.interviewsConducted, report.summary.shortlisted,
+      report.summary.cvShortlisted, report.summary.interviewShortlisted, report.summary.interviewsConducted, report.summary.interviewApplications, report.summary.shortlisted,
       `${report.summary.selected} / ${report.summary.offered}`, report.summary.joined, report.summary.rejected
     ]);
     report.rows.forEach(row => {
       const target = targetValue(row);
       summaryRows.push([
         row.recruiter, row.cvShared, target === null ? 'N/A' : target, achievement(row.cvShared, target),
-        target === null ? 'N/A' : Math.max(0, target - row.cvShared), row.interviewsConducted,
-        row.shortlisted, `${row.selected} / ${row.offered}`, row.joined, row.rejected
+        target === null ? 'N/A' : Math.max(0, target - row.cvShared), row.cvShortlisted, row.interviewShortlisted, row.interviewsConducted,
+        row.interviewApplications, row.shortlisted, `${row.selected} / ${row.offered}`, row.joined, row.rejected
       ]);
     });
     const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
-    summarySheet['!cols'] = [{ wch: 28 }, { wch: 15 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 22 }, { wch: 15 }, { wch: 20 }, { wch: 12 }, { wch: 12 }];
+    summarySheet['!cols'] = [{ wch: 28 }, { wch: 15 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 20 }, { wch: 22 }, { wch: 22 }, { wch: 15 }, { wch: 20 }, { wch: 12 }, { wch: 12 }];
     XLSX.utils.book_append_sheet(workbook, summarySheet, view === 'weekly' ? 'Weekly Tracker' : 'Monthly Tracker');
 
     const from = new Date(`${filters.startDate}T00:00:00Z`), through = new Date(`${filters.endDate}T00:00:00Z`);
@@ -1329,9 +1339,7 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
     const db = await loadFresh(['candidates', 'taCvShares', 'taRecruiters']);
     const account = recruiterOnly(req, res, db); if (account === false) return;
     const filters = { ...parsed.filters, recruiter: account?.name || parsed.filters.recruiter };
-    const candidates = account ? db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : db.candidates;
-    const cvShares = db.taCvShares.filter(share => !account || String(share.recruiter || '').toLowerCase() === account.name.toLowerCase());
-    const report = buildRecruitmentMis({ candidates, cvShares, recruiters: account ? [account] : db.taRecruiters, filters, includeInactiveRecruiters: false });
+    const report = buildRecruitmentMisReport({ candidates: db.candidates, cvShares: db.taCvShares, recruiters: account ? [account] : db.taRecruiters, filters });
     const XLSX = require('xlsx'), workbook = XLSX.utils.book_new();
     const sheetRows = [
       ['Recruitment MIS'],
@@ -1348,17 +1356,24 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       ['Joined', report.summary.joined],
       ['Pending', report.summary.pending],
       ['Rejected', report.summary.rejected],
+      ['Other / In Progress', report.summary.other],
       [],
-      ['Recruiter', 'CV Shared', 'Interviews Conducted', 'Shortlisted', 'Selected / Offered', 'Joined', 'Pending', 'Rejected'],
-      ['Overall totals', report.summary.cvShared, report.summary.interviewsConducted, report.summary.shortlisted, `${report.summary.selected} / ${report.summary.offered}`, report.summary.joined, report.summary.pending, report.summary.rejected],
-      ...report.rows.map(row => [row.recruiter, row.cvShared, row.interviewsConducted, row.shortlisted, `${row.selected} / ${row.offered}`, row.joined, row.pending, row.rejected]),
+      ['Recruiter', 'CV Shared', 'Interviews Conducted', 'Shortlisted', 'Selected', 'Offered', 'Joined', 'Pending', 'Rejected', 'Other / In Progress'],
+      ['Overall totals', report.summary.cvShared, report.summary.interviewsConducted, report.summary.shortlisted, report.summary.selected, report.summary.offered, report.summary.joined, report.summary.pending, report.summary.rejected, report.summary.other],
+      ...report.rows.map(row => [row.recruiter, row.cvShared, row.interviewsConducted, row.shortlisted, row.selected, row.offered, row.joined, row.pending, row.rejected, row.other]),
       [],
       ['Data quality notes'],
       ...report.dataQuality.notes.map(note => [note])
     ];
     const sheet = XLSX.utils.aoa_to_sheet(sheetRows);
-    sheet['!cols'] = [{ wch: 28 }, { wch: 18 }, { wch: 24 }, { wch: 15 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 14 }];
+    sheet['!cols'] = [{ wch: 28 }, { wch: 18 }, { wch: 24 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 22 }];
     XLSX.utils.book_append_sheet(workbook, sheet, 'Recruitment MIS');
+    const issues = XLSX.utils.aoa_to_sheet([
+      ['Candidate', 'Company', 'Position', 'Recruiter', 'Reason', 'Date', 'Source'],
+      ...report.dataIssues.map(issue => [issue.candidate, issue.company, issue.position, issue.recruiter, issue.reason, issue.date, issue.source])
+    ]);
+    issues['!cols'] = [{ wch: 28 }, { wch: 28 }, { wch: 28 }, { wch: 20 }, { wch: 72 }, { wch: 14 }, { wch: 26 }];
+    XLSX.utils.book_append_sheet(workbook, issues, 'Data Issues');
     res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename="recruitment-mis.xlsx"', 'Cache-Control': 'no-store' });
     return res.send(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
   }
