@@ -29,7 +29,7 @@ let activeTrackerMetric = '';
 const TALENT_VIEW_STATE_KEY = 'right-head-talent-view-state';
 const TALENT_SCROLL_STATE_KEY = 'right-head-talent-scroll-y';
 const TRACKER_TABS = ['pipeline', 'cvshares', 'interviews', 'offers', 'joined', 'weekly', 'recruiters', 'importhistory'];
-const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted for TI', 'Interview scheduled', 'Interview completed', 'Selected', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn', 'Dropped'];
+const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview scheduled', 'Interview completed', 'Selected', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn', 'Dropped'];
 const CV_SHARE_STAGE_REPORT_OPTIONS = ['Not set', ...CV_SHARE_STAGE_OPTIONS];
 const cvShareStage = share => CV_SHARE_STAGE_OPTIONS.includes(share.cvStage) ? share.cvStage : 'Not set';
 function readTalentViewState() {
@@ -1132,7 +1132,8 @@ function renderCvShares() {
   renderSectionMetrics('#cvShareSectionMetrics', [
     ['CV shares', rows.length],
     ['Awaiting feedback', rows.filter(share => cvShareStage(share) === 'Awaiting feedback').length],
-    ['Shortlisted', rows.filter(share => cvShareStage(share) === 'Shortlisted for TI').length],
+    ['Shortlisted', rows.filter(share => ['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI'].includes(cvShareStage(share))).length],
+    ['Rejected', rows.filter(share => ['Rejected', 'Not shortlisted'].includes(cvShareStage(share))).length],
     ['Offered / joined', rows.filter(share => ['Offer released', 'Joined'].includes(cvShareStage(share))).length]
   ]);
   const pageSize = 200, pageCount = Math.max(1, Math.ceil(rows.length / pageSize));

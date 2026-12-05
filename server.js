@@ -374,7 +374,7 @@ function candidateImportStage(stage) {
   return 'Screening';
 }
 const CV_SHARE_STAGES = [
-  'Shared with client', 'Awaiting feedback', 'Shortlisted', 'Shortlisted for TI', 'Interview scheduled',
+  'Shared with client', 'Awaiting feedback', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview scheduled',
   'Interview completed', 'Selected', 'Offer released', 'Joined', 'Not shortlisted',
   'Rejected', 'On hold', 'Withdrawn', 'Dropped'
 ];
