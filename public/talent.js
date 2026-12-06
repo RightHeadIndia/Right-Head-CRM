@@ -1,5 +1,5 @@
-const STAGES = ['Screening', 'Shortlisted', 'Interview', 'Offer', 'Joined', 'Rejected', 'Withdrawn', 'Dropped', 'Blacklisted'];
-const stageLabel = stage => stage === 'Offer' ? 'Offered' : stage;
+const STAGES = ['Screening', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'];
+const stageLabel = stage => stage === 'Offer' ? 'Offered' : stage === 'Shortlisted' ? 'Interview shortlisted' : stage;
 const $ = selector => document.querySelector(selector);
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 function debounce(callback, delay = 180) {
@@ -29,9 +29,9 @@ let activeTrackerMetric = '';
 const TALENT_VIEW_STATE_KEY = 'right-head-talent-view-state';
 const TALENT_SCROLL_STATE_KEY = 'right-head-talent-scroll-y';
 const TRACKER_TABS = ['pipeline', 'cvshares', 'interviews', 'offers', 'joined', 'weekly', 'recruiters', 'importhistory'];
-const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview scheduled', 'Interview completed', 'Selected', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn', 'Dropped'];
+const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'];
 const CV_SHARE_STAGE_REPORT_OPTIONS = ['Not set', ...CV_SHARE_STAGE_OPTIONS];
-const cvShareStage = share => CV_SHARE_STAGE_OPTIONS.includes(share.cvStage) ? share.cvStage : 'Not set';
+const cvShareStage = share => CV_SHARE_STAGE_OPTIONS.includes(String(share.cvStage || '').trim()) ? String(share.cvStage).trim() : 'Not set';
 function readTalentViewState() {
   try { return JSON.parse(localStorage.getItem(TALENT_VIEW_STATE_KEY) || '{}'); }
   catch { return {}; }
@@ -312,7 +312,7 @@ function latestStatusHistoryDate(candidate, stages) {
 }
 function offerDate(candidate) {
   if (candidate.stage === 'Joined') return firstDateKey(candidate.doj, latestStatusHistoryDate(candidate, ['joined']), candidate.month, candidate.createdAt);
-  if (candidate.stage === 'Offer') return firstDateKey(candidate.offeredDate, latestStatusHistoryDate(candidate, ['offer', 'offered']), candidate.selectedDate, latestStatusHistoryDate(candidate, ['selected']), candidate.month, candidate.createdAt);
+  if (['Offer', 'Offer released'].includes(candidate.stage)) return firstDateKey(candidate.offeredDate, latestStatusHistoryDate(candidate, ['offer', 'offered', 'offer released']), candidate.selectedDate, latestStatusHistoryDate(candidate, ['selected']), candidate.month, candidate.createdAt);
   return shortlistCandidateDate(candidate);
 }
 function interviewShortlistDate(candidate, entry) {
@@ -450,7 +450,7 @@ function syncSelectionUI() {
     box.indeterminate = checked > 0 && checked < rows.length;
   });
   $('#selectedCandidateCount').textContent = selectedCandidateIds.size;
-  $('#candidateBulkActions').hidden = selectedCandidateIds.size === 0;
+  $('#candidateBulkActions').hidden = selectedCandidateIds.size === 0 || !$('#cvsharesView').hidden;
 }
 async function deleteCandidate(candidate) {
   if (!confirm(`Delete ${candidate.name} and all of their interview history? This cannot be undone.`)) return;
@@ -558,6 +558,17 @@ document.body.addEventListener('change', event => {
   syncSelectionUI();
 });
 $('#clearCandidateSelection').addEventListener('click', () => { selectedCandidateIds.clear(); syncSelectionUI(); });
+$('#bulkCandidateStage').innerHTML = STAGES.map(stage => `<option value="${escapeHTML(stage)}">${escapeHTML(stageLabel(stage))}</option>`).join('');
+$('#updateSelectedCandidateStage').addEventListener('click', async event => {
+  const ids = [...selectedCandidateIds]; if (!ids.length) return;
+  const button = event.currentTarget; button.disabled = true;
+  try {
+    const result = await api('/candidates/bulk-update', 'POST', { ids, stage: $('#bulkCandidateStage').value });
+    selectedCandidateIds.clear(); await loadCandidates();
+    $('#workspaceMessage').textContent = `Updated status for ${result.updated} candidate${result.updated === 1 ? '' : 's'}.`; $('#workspaceMessage').hidden = false;
+  } catch (error) { $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false; }
+  finally { button.disabled = false; }
+});
 $('#deleteSelectedCandidates').addEventListener('click', async () => {
   const ids = [...selectedCandidateIds];
   if (!ids.length || !confirm(`Delete ${ids.length} selected candidate${ids.length === 1 ? '' : 's'} and all linked interview history? This cannot be undone.`)) return;
@@ -596,7 +607,7 @@ $('#cvShareRows').addEventListener('change', async event => {
   if (stageSelect) {
     const share = cvShares.find(item => item.id === stageSelect.dataset.cvShareStage);
     if (!share) return;
-    const previousStage = CV_SHARE_STAGE_OPTIONS.includes(share.cvStage) ? share.cvStage : '';
+    const previousStage = String(share.cvStage || '').trim();
     if (stageSelect.value === previousStage) return;
     stageSelect.disabled = true;
     try {
@@ -618,6 +629,7 @@ $('#cvShareRows').addEventListener('change', async event => {
   if (box.checked) selectedCvShareIds.add(box.dataset.cvShareSelect); else selectedCvShareIds.delete(box.dataset.cvShareSelect);
   renderCvShares();
 });
+$('#cvShareStageFilter').addEventListener('change', () => { cvSharePage = 0; renderCvShares(); });
 $('#selectAllCvShares').addEventListener('change', event => {
   visibleCvSharePageIds.forEach(id => event.target.checked ? selectedCvShareIds.add(id) : selectedCvShareIds.delete(id));
   renderCvShares();
@@ -625,6 +637,17 @@ $('#selectAllCvShares').addEventListener('change', event => {
 $('#cvSharePrevPage').addEventListener('click', () => { cvSharePage = Math.max(0, cvSharePage - 1); renderCvShares(); });
 $('#cvShareNextPage').addEventListener('click', () => { cvSharePage++; renderCvShares(); });
 $('#clearCvShareSelection').addEventListener('click', () => { selectedCvShareIds.clear(); renderCvShares(); });
+$('#bulkCvShareStage').innerHTML = ['', ...CV_SHARE_STAGE_OPTIONS].map(stage => `<option value="${escapeHTML(stage)}">${escapeHTML(stage || 'Not set')}</option>`).join('');
+$('#updateSelectedCvShareStage').addEventListener('click', async event => {
+  const ids = [...selectedCvShareIds]; if (!ids.length) return;
+  const button = event.currentTarget; button.disabled = true;
+  try {
+    const result = await api('/ta-cv-shares/bulk-update', 'POST', { ids, cvStage: $('#bulkCvShareStage').value });
+    selectedCvShareIds.clear(); await loadCvShares();
+    $('#workspaceMessage').textContent = `Updated CV stage for ${result.updated} share${result.updated === 1 ? '' : 's'}.`; $('#workspaceMessage').hidden = false;
+  } catch (error) { $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false; }
+  finally { button.disabled = false; }
+});
 $('#deleteSelectedCvShares').addEventListener('click', async event => {
   const ids = [...selectedCvShareIds]; if (!ids.length || !confirm(`Delete ${ids.length} selected CV share${ids.length === 1 ? '' : 's'}? This cannot be undone.`)) return;
   const button = event.currentTarget; button.disabled = true;
@@ -1076,6 +1099,7 @@ function renderTrackers() {
     .filter(({ candidate, entry }) => dateFilterMatch(candidateDate(candidate, entry)) && recruiterFilterMatches(entry.recruiter || candidate.recruiter) && candidateMatch({ ...candidate, company: entry.company || candidate.company, role: entry.role || candidate.role, recruiter: entry.recruiter || candidate.recruiter, stage: entry.candidateStatus || candidate.stage, feedback: entry.remarks || candidate.feedback, remarks: entry.clientStatus || candidate.clientStatus }, interviewQuery));
   sortByDate(interviewRows);
   const today = localDateKey(new Date());
+  const interviewOutcome = ({ candidate, entry }) => [entry.candidateStatus, entry.clientStatus, entry.finalCall, candidate.finalCall].filter(Boolean).join(' ').toLocaleLowerCase();
   renderSectionMetrics('#interviewSectionMetrics', [
     ['Interview rounds', interviewRows.length],
     ['Upcoming interviews', interviewRows.filter(({ candidate, entry }) => isUpcomingInterview(candidate, entry, today)).length],
@@ -1083,13 +1107,19 @@ function renderTrackers() {
     ['Past interviews to update', interviewRows.filter(({ candidate, entry }) => {
       const date = normalizedDateKey(entry.date || candidate.interviewDate);
       return date && date < today && !['completed', 'cancelled', 'no-show'].includes(interviewStatus(entry));
-    }).length]
+    }).length],
+    ['Shortlisted for next round', interviewRows.filter(row => /short.?list/.test(interviewOutcome(row)) && !/not\s+short.?list/.test(interviewOutcome(row))).length],
+    ['Rejected / not shortlisted', interviewRows.filter(row => /reject|not\s+short.?list|not\s+selected/.test(interviewOutcome(row))).length],
+    ['On hold', interviewRows.filter(row => /\bon\s+hold\b/.test(interviewOutcome(row))).length]
   ]);
   $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td>${td(candidate.name)}${td(entry.recruiter || candidate.recruiter)}${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${stageSelect(candidate)}<small class="raw-status">${escapeHTML(entry.candidateStatus || candidate.interviewStatus || candidate.stage || '')}</small></td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
   $('#interviewEmpty').hidden = interviewRows.length > 0;
   const offerQuery = trackerSearch('offers');
   const offerCandidates = candidates.filter(candidate => {
-    const candidateStageShortlisted = candidate.stage === 'Shortlisted' && dateFilterMatch(shortlistCandidateDate(candidate));
+    const endedOrAdvanced = ['Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'].includes(candidate.stage);
+    if (endedOrAdvanced) return false;
+    const candidateStageShortlisted = ['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI'].includes(candidate.stage)
+      && dateFilterMatch(shortlistCandidateDate(candidate));
     const interviewShortlisted = interviewShortlistEntries(candidate).some(entry => dateFilterMatch(interviewShortlistDate(candidate, entry)));
     return (candidateStageShortlisted || interviewShortlisted)
       && candidateMatchesRecruiter(candidate) && candidateMatch(candidate, offerQuery);
@@ -1097,24 +1127,30 @@ function renderTrackers() {
   offerCandidates.sort((a, b) => compareDates(shortlistCandidateDate(a), shortlistCandidateDate(b)));
   const shortlistInterviews = offerCandidates.flatMap(candidate => candidateInterviewEntries(candidate).filter(entry => isUpcomingInterview(candidate, entry, today)));
   const finalCallsRecorded = offerCandidates.filter(candidate => String(candidate.finalCall || '').trim()).length;
+  const shortlistForRound = round => offerCandidates.filter(candidate => candidate.stage === `Shortlisted for ${round}`
+    || candidateInterviewEntries(candidate).some(entry => new RegExp(`short.?list.*\\b${round.toLocaleLowerCase()}\\b`, 'i').test([entry.candidateStatus, entry.clientStatus, entry.finalCall].filter(Boolean).join(' ')))).length;
+  const upcomingCandidateIds = new Set(shortlistInterviews.map(({ candidate }) => candidate.id));
   renderSectionMetrics('#shortlistedSectionMetrics', [
     ['Shortlisted candidates', offerCandidates.length],
+    ['Shortlisted for TI', shortlistForRound('TI')],
+    ['Shortlisted for PI', shortlistForRound('PI')],
     ['Final calls recorded', finalCallsRecorded],
     ['Awaiting final call', offerCandidates.length - finalCallsRecorded],
-    ['Upcoming interviews', shortlistInterviews.length]
+    ['Upcoming interviews', shortlistInterviews.length],
+    ['Awaiting interview schedule', offerCandidates.filter(candidate => !upcomingCandidateIds.has(candidate.id)).length]
   ]);
   $('#offerRows').innerHTML = offerCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td>${td(c.recruiter)}${td(c.month || shortlistCandidateDate(c)?.slice(0, 7) || '')}${td(c.company)}${td(c.role)}${td(c.name)}<td>${stageSelect(c)}</td>${td(c.finalCall)}${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
   $('#offerEmpty').hidden = offerCandidates.length > 0;
   const joinedQuery = trackerSearch('joined');
-  const joinedCandidates = candidates.filter(c => ['Offer', 'Joined'].includes(c.stage)
+  const joinedCandidates = candidates.filter(c => ['Offer', 'Offer released', 'Joined'].includes(c.stage)
     && dateFilterMatch(offerDate(c)) && candidateMatchesRecruiter(c) && candidateMatch(c, joinedQuery));
   joinedCandidates.sort((a, b) => compareDates(offerDate(a), offerDate(b)));
-  const offerStageCount = joinedCandidates.filter(candidate => candidate.stage === 'Offer').length;
+  const offerStageCount = joinedCandidates.filter(candidate => ['Offer', 'Offer released'].includes(candidate.stage)).length;
   const joinedStageCount = joinedCandidates.filter(candidate => candidate.stage === 'Joined').length;
   renderSectionMetrics('#joinedSectionMetrics', [
     ['Offered', offerStageCount],
     ['Joined', joinedStageCount],
-    ['Missing joining date', joinedCandidates.filter(candidate => candidate.stage === 'Offer' && !normalizedDateKey(candidate.doj)).length]
+    ['Missing joining date', joinedCandidates.filter(candidate => ['Offer', 'Offer released'].includes(candidate.stage) && !normalizedDateKey(candidate.doj)).length]
   ]);
   $('#joinedRows').innerHTML = joinedCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td>${td(c.recruiter)}${td(c.month || offerDate(c)?.slice(0, 7) || '')}${td(c.company)}${td(c.role)}${td(c.name)}<td>${stageSelect(c)}</td>${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
   $('#joinedEmpty').hidden = joinedCandidates.length > 0;
@@ -1127,14 +1163,14 @@ function renderCvShares() {
   if (!$('#cvShareRows')) return;
   const query = trackerSearch('cvshares');
   const fields = ['recruiter', 'shareStatus', 'company', 'role', 'candidateName', 'designation', 'location', 'workLocation', 'experience', 'currentCompany', 'currentCtc', 'expectedCtc', 'noticePeriod', 'remarks', 'phone', 'email', 'cvStage'];
-  const rows = cvShares.filter(share => dateFilterMatch(cvShareDate(share)) && recruiterFilterMatches(share.recruiter) && fields.some(field => String(share[field] || '').toLowerCase().includes(query)));
+  const stageFilter = $('#cvShareStageFilter').value;
+  const rows = cvShares.filter(share => (!stageFilter || cvShareStage(share) === stageFilter) && dateFilterMatch(cvShareDate(share)) && recruiterFilterMatches(share.recruiter) && fields.some(field => String(share[field] || '').toLowerCase().includes(query)));
   rows.sort((a, b) => compareDates(cvShareDate(a), cvShareDate(b)));
   renderSectionMetrics('#cvShareSectionMetrics', [
     ['CV shares', rows.length],
     ['Awaiting feedback', rows.filter(share => cvShareStage(share) === 'Awaiting feedback').length],
     ['Shortlisted', rows.filter(share => ['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI'].includes(cvShareStage(share))).length],
-    ['Rejected', rows.filter(share => ['Rejected', 'Not shortlisted'].includes(cvShareStage(share))).length],
-    ['Offered / joined', rows.filter(share => ['Offer released', 'Joined'].includes(cvShareStage(share))).length]
+    ['Rejected', rows.filter(share => ['Rejected', 'Not shortlisted'].includes(cvShareStage(share))).length]
   ]);
   const pageSize = 200, pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   cvSharePage = Math.min(cvSharePage, pageCount - 1);
@@ -1147,16 +1183,17 @@ function renderCvShares() {
   $('#cvShareRows').innerHTML = pageRows.map(share => {
     const date = cvShareDate(share), band = date !== lastDate ? `<tr class="date-band"><th colspan="20">${escapeHTML(date ? displayDate(`${date}T12:00:00`) : 'Date not set')} <span>${dateCounts.get(date)} CV shares</span></th></tr>` : '';
     const selectedStage = cvShareStage(share);
-    const stageOptions = [`<option value="" ${selectedStage === 'Not set' ? 'selected' : ''}>Not set</option>`, ...CV_SHARE_STAGE_OPTIONS.map(stage => `<option value="${escapeHTML(stage)}" ${selectedStage === stage ? 'selected' : ''}>${escapeHTML(stage)}</option>`)].join('');
+    const effectiveStage = CV_SHARE_STAGE_OPTIONS.includes(selectedStage) ? selectedStage : 'Not set';
+    const stageOptions = `<option value="" ${effectiveStage === 'Not set' ? 'selected' : ''}>Not set</option>${CV_SHARE_STAGE_OPTIONS.map(stage => `<option value="${escapeHTML(stage)}" ${effectiveStage === stage ? 'selected' : ''}>${escapeHTML(stage)}</option>`).join('')}`;
     lastDate = date;
-    return `${band}<tr><td><input type="checkbox" data-cv-share-select="${escapeHTML(share.id)}" aria-label="Select CV share for ${escapeHTML(share.candidateName)}" ${selectedCvShareIds.has(share.id) ? 'checked' : ''}></td>${cell(share.sharedAt)}${cell(share.recruiter)}${cell(share.shareStatus)}${cell(share.company)}${cell(share.role)}${cell(share.candidateName)}${cell(share.designation)}${cell(share.location)}${cell(share.workLocation)}${cell(share.experience)}${cell(share.currentCompany)}${cell(share.currentCtc)}${cell(share.expectedCtc)}${cell(share.noticePeriod)}${cell(share.remarks)}${cell(share.phone)}${cell(share.email)}<td><label class="sr-only" for="cv-stage-${escapeHTML(share.id)}">CV stage for ${escapeHTML(share.candidateName)}</label><select class="stage-select cv-share-stage-select" id="cv-stage-${escapeHTML(share.id)}" data-cv-share-stage="${escapeHTML(share.id)}">${stageOptions}</select></td><td><button class="action-button" type="button" data-edit-cv-share="${escapeHTML(share.id)}">Edit</button><button class="action-button delete" type="button" data-delete-cv-share="${escapeHTML(share.id)}">Delete</button></td></tr>`;
+    return `${band}<tr><td><input type="checkbox" data-cv-share-select="${escapeHTML(share.id)}" aria-label="Select CV share for ${escapeHTML(share.candidateName)}" ${selectedCvShareIds.has(share.id) ? 'checked' : ''}></td>${cell(share.sharedAt)}${cell(share.recruiter)}${cell(share.shareStatus)}${cell(share.company)}${cell(share.role)}${cell(share.candidateName)}<td><label class="sr-only" for="cv-stage-${escapeHTML(share.id)}">CV stage for ${escapeHTML(share.candidateName)}</label><select class="stage-select cv-share-stage-select" id="cv-stage-${escapeHTML(share.id)}" data-cv-share-stage="${escapeHTML(share.id)}">${stageOptions}</select></td>${cell(share.designation)}${cell(share.location)}${cell(share.workLocation)}${cell(share.experience)}${cell(share.currentCompany)}${cell(share.currentCtc)}${cell(share.expectedCtc)}${cell(share.noticePeriod)}${cell(share.remarks)}${cell(share.phone)}${cell(share.email)}<td><button class="action-button" type="button" data-edit-cv-share="${escapeHTML(share.id)}">Edit</button><button class="action-button delete" type="button" data-delete-cv-share="${escapeHTML(share.id)}">Delete</button></td></tr>`;
   }).join('');
   $('#cvShareEmpty').hidden = rows.length > 0;
   const selectedVisible = pageRows.filter(share => selectedCvShareIds.has(share.id)).length;
   $('#selectAllCvShares').checked = pageRows.length > 0 && selectedVisible === pageRows.length;
   $('#selectAllCvShares').indeterminate = selectedVisible > 0 && selectedVisible < pageRows.length;
   $('#selectedCvShareCount').textContent = selectedCvShareIds.size;
-  $('#cvShareBulkActions').hidden = selectedCvShareIds.size === 0;
+  $('#cvShareBulkActions').hidden = selectedCvShareIds.size === 0 || $('#cvsharesView').hidden;
   $('#selectAllCvShares').disabled = pageRows.length === 0;
   $('#cvSharePagination').hidden = rows.length <= pageSize;
   $('#cvSharePageSummary').textContent = `${rows.length ? cvSharePage * pageSize + 1 : 0}–${Math.min((cvSharePage + 1) * pageSize, rows.length)} of ${rows.length}`;
@@ -1164,7 +1201,15 @@ function renderCvShares() {
   $('#cvShareNextPage').disabled = cvSharePage >= pageCount - 1;
 }
 async function loadCvShares() {
-  try { cvShares = await api('/ta-cv-shares'); renderRecruiterOptions(); const ids = new Set(cvShares.map(share => share.id)); for (const id of selectedCvShareIds) if (!ids.has(id)) selectedCvShareIds.delete(id); for (const id of selectedImportedShareIds) if (!ids.has(id)) selectedImportedShareIds.delete(id); populateYearFilters(); render(); await Promise.all([loadRecruitmentMis(), loadRecruitmentTracker()]); }
+  try {
+    cvShares = await api('/ta-cv-shares'); renderRecruiterOptions();
+    const stages = CV_SHARE_STAGE_OPTIONS;
+    const filter = $('#cvShareStageFilter'), selected = filter.value;
+    filter.innerHTML = '<option value="">All CV stages</option><option value="Not set">Not set</option>' + stages.map(stage => `<option value="${escapeHTML(stage)}">${escapeHTML(stage)}</option>`).join('');
+    if ([...filter.options].some(option => option.value === selected)) filter.value = selected;
+    $('#bulkCvShareStage').innerHTML = ['', ...stages].map(stage => `<option value="${escapeHTML(stage)}">${escapeHTML(stage || 'Not set')}</option>`).join('');
+    const ids = new Set(cvShares.map(share => share.id)); for (const id of selectedCvShareIds) if (!ids.has(id)) selectedCvShareIds.delete(id); for (const id of selectedImportedShareIds) if (!ids.has(id)) selectedImportedShareIds.delete(id); populateYearFilters(); render(); await Promise.all([loadRecruitmentMis(), loadRecruitmentTracker()]);
+  }
   catch (error) { $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false; }
 }
 function renderImportedShareHistory() {
@@ -2019,6 +2064,9 @@ function activateTrackerTab(selected, persist = true) {
   const activeButton = document.querySelector(`[data-tab="${active}"]`);
   document.querySelectorAll('[data-tab]').forEach(tab => tab.setAttribute('aria-selected', String(tab === activeButton)));
   document.querySelectorAll('.tracker-view').forEach(view => { view.hidden = view.id !== `${active}View`; });
+  $('#cvSharedFilterControls').hidden = active !== 'cvshares';
+  $('#cvShareBulkActions').hidden = selectedCvShareIds.size === 0 || active !== 'cvshares';
+  syncSelectionUI();
   if (persist) saveTalentViewState({ tab: active });
 }
 document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {

@@ -356,7 +356,7 @@ app.post('/api/health-assessments', asyncRoute(async (req, res) => {
 }));
 
 const STAGES = ['new', 'contacted', 'replied', 'onboarded', 'rejected'];
-const CANDIDATE_STAGES = ['Screening', 'Interview', 'Shortlisted', 'Offer', 'Joined', 'Rejected', 'Blacklisted', 'Withdrawn', 'Dropped'];
+const CANDIDATE_STAGES = ['Screening', 'Interview', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Blacklisted', 'Withdrawn', 'Dropped'];
 const LEGACY_CANDIDATE_STAGES = { Unspecified: 'Screening', Applied: 'Screening', Hired: 'Joined', Joining: 'Joined' };
 function candidateImportStage(stage) {
   const value = String(stage || '').trim(), key = value.toLocaleLowerCase();
@@ -366,17 +366,20 @@ function candidateImportStage(stage) {
   if (/black.?list/.test(key)) return 'Blacklisted';
   if (/withdraw/.test(key)) return 'Withdrawn';
   if (/drop/.test(key)) return 'Dropped';
-  if (/reject|declin|not selected|not offered|not shortlisted|not joined/.test(key)) return 'Rejected';
+  if (/not shortlisted/.test(key)) return 'Not shortlisted';
+  if (/reject|declin|not selected|not offered|not joined/.test(key)) return 'Rejected';
+  if (/on hold|hold/.test(key)) return 'On hold';
+  if (/shortlisted for ti/.test(key)) return 'Shortlisted for TI';
+  if (/shortlisted for pi/.test(key)) return 'Shortlisted for PI';
   if (/join|hired/.test(key)) return 'Joined';
+  if (/offer released/.test(key)) return 'Offer released';
   if (/offer|offered|selected/.test(key)) return 'Offer';
   if (/short.?list/.test(key)) return 'Shortlisted';
   if (/interview/.test(key)) return 'Interview';
   return 'Screening';
 }
 const CV_SHARE_STAGES = [
-  'Shared with client', 'Awaiting feedback', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview scheduled',
-  'Interview completed', 'Selected', 'Offer released', 'Joined', 'Not shortlisted',
-  'Rejected', 'On hold', 'Withdrawn', 'Dropped'
+  'Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'
 ];
 function validDateOnly(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
@@ -818,6 +821,22 @@ app.delete('/api/candidates', asyncRoute(async (req, res) => {
   res.json({ ok: true, deleted });
 }));
 
+app.post('/api/candidates/bulk-update', asyncRoute(async (req, res) => {
+  const ids = req.body?.ids, stage = req.body?.stage;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 5000 || ids.some(id => typeof id !== 'string')) return res.status(400).json({ error: 'Select between 1 and 5000 candidates to update.' });
+  if (!CANDIDATE_STAGES.includes(stage)) return res.status(400).json({ error: 'Choose a valid candidate status.' });
+  const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
+  if (account && ids.some(id => { const candidate = db.candidates.find(row => row.id === id); return candidate && !recruiterOwns(candidate, account.name); })) return res.status(404).json({ error: 'One or more selected candidates were not found.' });
+  const selected = new Set(ids), timestamp = now(); let updated = 0;
+  for (const candidate of db.candidates) if (selected.has(candidate.id) && candidate.stage !== stage) {
+    candidate.statusHistory ||= [];
+    candidate.statusHistory.push({ stage, at: timestamp, ...(candidate.recruiter ? { recruiter: candidate.recruiter } : {}), ...(candidate.company ? { company: candidate.company } : {}) });
+    candidate.statusHistory = candidate.statusHistory.slice(-100);
+    candidate.stage = stage; candidate.updatedAt = timestamp; updated++;
+  }
+  if (updated) { save(db); await flush(database); }
+  res.json({ updated });
+}));
 app.delete('/api/candidates/:id', async (req, res, next) => {
   const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
   if (account && !db.candidates.some(row => row.id === req.params.id && recruiterOwns(row, account.name))) return res.status(404).json({ error: 'not found' });
@@ -1058,10 +1077,21 @@ app.post('/api/ta-cv-shares/bulk-update', asyncRoute(async (req, res) => {
   if (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some(id => typeof id !== 'string')) return res.status(400).json({ error: 'Select between 1 and 10,000 CV shares to update.' });
   const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
   if (account && ids.some(id => { const row = db.taCvShares.find(item => item.id === id); return row && String(row.recruiter || '').toLowerCase() !== account.name.toLowerCase(); })) return res.status(404).json({ error: 'One or more selected CV shares were not found.' });
-  const { clean, error } = cleanCvShareInput({ recruiter: account ? account.name : req.body?.recruiter }, true);
-  if (error || !clean.recruiter) return res.status(400).json({ error: error || 'Enter a recruiter name.' });
+  const hasStage = typeof req.body?.cvStage === 'string';
+  const { clean, error } = cleanCvShareInput(hasStage ? { cvStage: req.body.cvStage } : { recruiter: account ? account.name : req.body?.recruiter }, true);
+  if (error || (!hasStage && !clean.recruiter)) return res.status(400).json({ error: error || 'Enter a recruiter name.' });
   const selected = new Set(ids), timestamp = now(); let updated = 0;
-  for (const share of db.taCvShares) if (selected.has(share.id) && share.imported) { share.recruiter = clean.recruiter; share.updatedAt = timestamp; updated++; }
+  for (const share of db.taCvShares) if (selected.has(share.id) && (hasStage || share.imported)) {
+    if (hasStage) {
+      if (clean.cvStage && clean.cvStage !== share.cvStage) {
+        share.cvStageHistory ||= [];
+        share.cvStageHistory.push({ stage: clean.cvStage, at: timestamp, recruiter: account?.name || share.recruiter || '' });
+        share.cvStageHistory = share.cvStageHistory.slice(-100);
+      }
+      share.cvStage = clean.cvStage;
+    } else share.recruiter = clean.recruiter;
+    share.updatedAt = timestamp; updated++;
+  }
   if (updated) { save(db); await flush(database); }
   res.json({ updated });
 }));

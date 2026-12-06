@@ -7,7 +7,7 @@
 <title>Talent Acquisition | Right Head HR Consultants</title>
 <link rel="icon" type="image/png" href="Right head Logo.png">
 <script src="theme.js"></script>
-<link rel="stylesheet" href="talent.css?v=20261204-mis-issues-alignment">
+<link rel="stylesheet" href="talent.css?v=20261207-compact-filter-controls">
 </head>
 <body>
 <header class="topbar">
@@ -30,8 +30,8 @@
   </section>
   <section class="process-flow" aria-label="Talent Acquisition process flow">
     <strong>Hiring process</strong>
-    <p>Screening <span>&rarr;</span> Shortlisted <span>&rarr;</span> Interview <span>&rarr;</span> Offered <span>&rarr;</span> Joined</p>
-    <small>Rejected, Withdrawn, Dropped, or Blacklisted outcomes are retained at any stage.</small>
+    <p>Screening <span>&rarr;</span> CV shared <span>&rarr;</span> Client shortlisted <span>&rarr;</span> Interview rounds <span>&rarr;</span> Offered <span>&rarr;</span> Joined</p>
+    <small>CV Shared “Shortlisted” means the client wants to interview the profile. Interview “Shortlisted for TI/PI” means the candidate advances to that interview round. Rejected, Not shortlisted, On hold, Withdrawn, Dropped, and Blacklisted are tracked separately.</small>
   </section>
   <section class="candidate-date-filters" aria-label="Filter and sort candidate records">
     <strong>Filter by date</strong>
@@ -41,9 +41,10 @@
     <label class="recruiter-filter">Recruiter<select id="recruiterFilter"><option value="">All recruiters</option></select></label>
     <label>Sort by date<select id="dateSort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
     <button id="clearDateFilters" class="secondary-button" type="button">Clear filters</button>
+    <div id="cvSharedFilterControls" hidden><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="cvshares" placeholder="Search CV shares" aria-label="Search CV shared records"></label><label class="select-wrap"><span class="sr-only">Filter by CV stage</span><select id="cvShareStageFilter" aria-label="Filter by CV stage"><option value="">All CV stages</option><option value="Not set">Not set</option><option>Shared with client</option><option>Awaiting feedback</option><option>Shortlisted</option><option>Not shortlisted</option><option>On hold</option><option>Withdrawn</option><option>Dropped</option><option>Blacklisted</option></select></label></div>
   </section>
   <div id="workspaceMessage" class="weekly-message" role="status" hidden></div>
-  <div id="candidateBulkActions" class="bulk-actions" hidden><span><strong id="selectedCandidateCount">0</strong> candidates selected</span><button id="clearCandidateSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCandidates" class="danger-button" type="button">Delete selected</button></div>
+  <div id="candidateBulkActions" class="bulk-actions" hidden><span><strong id="selectedCandidateCount">0</strong> candidates selected</span><label>Set status<select id="bulkCandidateStage"></select></label><button id="updateSelectedCandidateStage" class="secondary-button" type="button">Update selected status</button><button id="clearCandidateSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCandidates" class="danger-button" type="button">Delete selected</button></div>
   <nav class="tracker-tabs" role="tablist" aria-label="Talent Acquisition trackers">
     <button type="button" role="tab" aria-selected="true" data-tab="pipeline"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7L4 5Z"/></svg><span>All Candidates</span></button>
     <button type="button" role="tab" aria-selected="false" data-tab="cvshares"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.5-3.6M8.2 13.2l7.5 3.6"/></svg><span>CV Shared</span></button>
@@ -124,10 +125,10 @@
   </section>
   <section class="tracker-view" id="cvsharesView" hidden>
     <section class="candidate-panel">
-      <div class="panel-heading"><div><h2>CV Shared Tracker</h2><p>Review CV shares by date, recruiter, client, profile, share status, and shortlist/interview stage.</p></div><div class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="cvshares" placeholder="Search CV shares" aria-label="Search CV shared records"></label><label class="select-wrap"><span class="sr-only">Filter by CV stage</span><select id="cvShareStageFilter" aria-label="Filter by CV stage"><option value="">All CV stages</option></select></label><button type="button" class="secondary-button" data-tracker-import="cvshares">Upload CV share data</button><button id="pasteCvShares" class="secondary-button" type="button">Paste rows</button><button id="addCvShare" class="primary-button" type="button">+ Add CV share</button></div></div>
-      <div id="cvShareBulkActions" class="bulk-actions" hidden><span><strong id="selectedCvShareCount">0</strong> CV shares selected</span><button id="clearCvShareSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCvShares" class="danger-button" type="button">Delete selected</button></div>
+      <div class="panel-heading"><div><h2>CV Shared Tracker</h2><p>Review CV shares by date, recruiter, client, profile, share status, and shortlist/interview stage.</p></div><div class="filters"><button type="button" class="secondary-button" data-tracker-import="cvshares">Upload CV share data</button><button id="pasteCvShares" class="secondary-button" type="button">Paste rows</button><button id="addCvShare" class="primary-button" type="button">+ Add CV share</button></div></div>
+      <div id="cvShareBulkActions" class="bulk-actions" hidden><span><strong id="selectedCvShareCount">0</strong> CV shares selected</span><label>Set CV stage<select id="bulkCvShareStage"></select></label><button id="updateSelectedCvShareStage" class="secondary-button" type="button">Update selected stage</button><button id="clearCvShareSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCvShares" class="danger-button" type="button">Delete selected</button></div>
       <div id="cvShareSectionMetrics" class="mis-metrics section-summary-metrics cv-share-summary-metrics" aria-label="CV share summary"></div>
-      <div class="table-wrap"><table class="cv-share-table cv-share-tracker-table"><thead><tr><th><input id="selectAllCvShares" type="checkbox" aria-label="Select all visible CV shares"></th><th>Date</th><th>Recruiter</th><th>Share status / time</th><th>Company</th><th>Profile</th><th>Candidate</th><th>Designation</th><th>Location</th><th>Work location</th><th>Experience</th><th>Current company</th><th>Current CTC</th><th>Expected CTC</th><th>Notice period</th><th>Remarks</th><th>Phone</th><th>Email</th><th>CV stage</th><th></th></tr></thead><tbody id="cvShareRows"></tbody></table><div id="cvShareEmpty" class="empty-state compact" hidden><strong>No CV shares match these filters</strong><p>Import a CV sharing worksheet or add a CV share record.</p></div></div>
+      <div class="table-wrap"><table class="cv-share-table cv-share-tracker-table"><thead><tr><th><input id="selectAllCvShares" type="checkbox" aria-label="Select all visible CV shares"></th><th>Date</th><th>Recruiter</th><th>Share status / time</th><th>Company</th><th>Profile</th><th>Candidate</th><th>CV stage</th><th>Designation</th><th>Location</th><th>Work location</th><th>Experience</th><th>Current company</th><th>Current CTC</th><th>Expected CTC</th><th>Notice period</th><th>Remarks</th><th>Phone</th><th>Email</th><th></th></tr></thead><tbody id="cvShareRows"></tbody></table><div id="cvShareEmpty" class="empty-state compact" hidden><strong>No CV shares match these filters</strong><p>Import a CV sharing worksheet or add a CV share record.</p></div></div>
       <div id="cvSharePagination" class="preview-pagination" hidden><span id="cvSharePageSummary"></span><button id="cvSharePrevPage" class="secondary-button" type="button">Previous</button><button id="cvShareNextPage" class="secondary-button" type="button">Next</button></div>
     </section>
   </section>
@@ -250,7 +251,7 @@
       <label>Current company<input name="currentCompany" maxlength="200"></label><label>Current CTC<input name="currentCtc" maxlength="100"></label>
       <label>Expected CTC<input name="expectedCtc" maxlength="100"></label><label>Notice period<input name="noticePeriod" maxlength="120"></label>
       <label>Phone<input name="phone" maxlength="50"></label><label>Email<input name="email" type="email" maxlength="254"></label>
-      <label>CV stage<select name="cvStage"><option value="">Not set</option><option>Shared with client</option><option>Awaiting feedback</option><option>Shortlisted</option><option>Shortlisted for TI</option><option>Shortlisted for PI</option><option>Interview scheduled</option><option>Interview completed</option><option>Selected</option><option>Offer released</option><option>Joined</option><option>Not shortlisted</option><option>Rejected</option><option>On hold</option><option>Withdrawn</option><option>Dropped</option></select></label>
+      <label>CV stage<select name="cvStage"><option value="">Not set</option><option>Shared with client</option><option>Awaiting feedback</option><option>Shortlisted</option><option>Not shortlisted</option><option>On hold</option><option>Withdrawn</option><option>Dropped</option><option>Blacklisted</option></select></label>
       <label>Shortlisted date<input name="shortlistedAt" type="date"></label>
       <label>Selected date<input name="selectedAt" type="date"></label>
       <label>Offered date<input name="offeredAt" type="date"></label>
@@ -286,6 +287,6 @@
   </form>
 </dialog>
 <script src="/vendor/xlsx.full.min.js"></script>
-<script src="talent.js?v=20261204-mis-issues-layout"></script>
+<script src="talent.js?v=20261207-compact-filter-controls"></script>
 </body>
 </html>
