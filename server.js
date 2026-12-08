@@ -1,5 +1,5 @@
 
-// Company CRM - Express server with encrypted Neon PostgreSQL persistence and an isolated SQLite compatibility mode.
+// Company CRM - Express server with encrypted Supabase/Neon PostgreSQL persistence and an isolated SQLite compatibility mode.
 const express = require('express');
 const fs = require('node:fs');
 const path = require('path');
@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const nodemailer = require('nodemailer');
 const { backup: sqliteBackup } = require('node:sqlite');
 const { openDatabase: openSQLiteDatabase, readDatabase: readSQLiteDatabase, writeDatabase: writeSQLiteDatabase, readRecord: readSQLiteRecord, updateRecords: updateSQLiteRecords } = require('./lib/database');
-const { openDatabase: openPostgresDatabase, readDatabase: readPostgresDatabase, readFreshDatabase: readFreshPostgresDatabase, writeDatabase: writePostgresDatabase, readRecord: readPostgresRecord, updateRecords: updatePostgresRecords, flush, closeDatabase, tryAdvisoryLock } = require('./lib/database-postgres');
+const { openDatabase: openPostgresDatabase, readDatabase: readPostgresDatabase, readFreshDatabase: readFreshPostgresDatabase, writeDatabase: writePostgresDatabase, readRecord: readPostgresRecord, updateRecords: updatePostgresRecords, flush: flushPostgres, closeDatabase, tryAdvisoryLock } = require('./lib/database-postgres');
 const { waitForPostgresWrites } = require('./lib/postgres-response-barrier');
 const { importWorkbook: importHistoricalWorkbook, rebuildWorkbook: rebuildHistoricalWorkbook, dateOnly } = require('./lib/talent-history-import');
 const { buildRecruitmentMisReport, buildRecruitmentTracker, filtersFrom: talentMisFiltersFrom, dateKey: talentMisDateKey, calendarWeeks } = require('./lib/talent-mis');
@@ -30,15 +30,33 @@ async function startCRM() {
 // Production uses Neon whenever DATABASE_URL is set. SQLite is available only
 // for explicit local test/development runs with CRM_DB_FILE configured.
 const usingPostgres = Boolean(process.env.DATABASE_URL);
-if (!usingPostgres && process.env.NODE_ENV === 'production') throw new Error('DATABASE_URL is required in production. Configure Neon PostgreSQL in Render.');
-if (!usingPostgres && !process.env.CRM_DB_FILE) throw new Error('DATABASE_URL is required. For isolated local SQLite tests only, explicitly set CRM_DB_FILE.');
+const talentPostgresUrl = process.env.TALENT_SUPABASE_DB_URL || process.env.DATABASE_URLSB || process.env.SUPABASE_DB_URL;
+if (!usingPostgres && process.env.NODE_ENV === 'production') throw new Error('DATABASE_URL is required in production for the existing CRM database.');
 const DB_FILE = process.env.CRM_DB_FILE || path.join(__dirname, 'data', 'crm.sqlite');
 const LEGACY_DB_FILE = path.join(__dirname, 'data', 'db.json');
 const database = usingPostgres ? await openPostgresDatabase() : openSQLiteDatabase(DB_FILE, LEGACY_DB_FILE);
+const talentDatabase = talentPostgresUrl ? await openPostgresDatabase(talentPostgresUrl) : null;
 const readDatabase = usingPostgres ? readPostgresDatabase : readSQLiteDatabase;
 const writeDatabase = usingPostgres ? writePostgresDatabase : writeSQLiteDatabase;
 const readRecord = usingPostgres ? readPostgresRecord : readSQLiteRecord;
 const updateRecords = usingPostgres ? updatePostgresRecords : updateSQLiteRecords;
+const TA_COLLECTIONS = new Set(['candidates', 'weeklyReports', 'taHistoricalImports', 'taCvShares', 'taRecruiters', 'recruitIqAssessments', 'recruitIqJobs', 'recruitIqCandidates', 'recruitIqMatches', 'recruitIqProcessingJobs']);
+if (talentDatabase) {
+  const source = readDatabase(database, [...TA_COLLECTIONS]);
+  const target = readPostgresDatabase(talentDatabase, [...TA_COLLECTIONS]);
+  const sourceHasTalentRecords = [...TA_COLLECTIONS].some(name => source[name]?.length);
+  const targetHasTalentRecords = [...TA_COLLECTIONS].some(name => target[name]?.length);
+  if (sourceHasTalentRecords && !targetHasTalentRecords) {
+    const initialTalentData = { ...target, ...source };
+    Object.defineProperty(initialTalentData, '__versions', { value: target.__versions });
+    writePostgresDatabase(talentDatabase, initialTalentData, false);
+    await flushPostgres(talentDatabase);
+  }
+}
+const flush = async db => {
+  if (usingPostgres) await flushPostgres(db);
+  if (talentDatabase) await flushPostgres(talentDatabase);
+};
 const sessions = new Map();
 const revokedSessions = new Set();
 const loginFailures = new Map();
@@ -288,9 +306,39 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // Keep the existing route modules' load/save interface while persisting every
 // collection in SQLite transactions. The database module imports db.json once.
-const load = collections => readDatabase(database, collections);
-const loadFresh = collections => usingPostgres ? readFreshPostgresDatabase(database, collections) : Promise.resolve(load(collections));
-const save = db => writeDatabase(database, db);
+const load = collections => {
+  if (!talentDatabase) return readDatabase(database, collections);
+  const requested = collections || ['clients', 'activities', 'campaigns', 'tasks', 'deals', 'templates', 'candidates', 'weeklyReports', 'taHistoricalImports', 'taCvShares', 'taRecruiters', 'healthAssessments', 'recruitIqAssessments', 'recruitIqJobs', 'recruitIqCandidates', 'recruitIqMatches', 'recruitIqProcessingJobs'];
+  const crmCollections = requested.filter(name => !TA_COLLECTIONS.has(name));
+  const talentCollections = requested.filter(name => TA_COLLECTIONS.has(name));
+  const crmData = readDatabase(database, crmCollections);
+  const talentData = readPostgresDatabase(talentDatabase, talentCollections);
+  const merged = { ...talentData, ...crmData };
+  Object.defineProperty(merged, '__versions', { value: new Map([...crmData.__versions, ...talentData.__versions]) });
+  return merged;
+};
+const loadFresh = async collections => {
+  if (!usingPostgres && !talentDatabase) return load(collections);
+  if (!talentDatabase) return usingPostgres ? readFreshPostgresDatabase(database, collections) : Promise.resolve(load(collections));
+  const requested = collections || ['clients', 'activities', 'campaigns', 'tasks', 'deals', 'templates', 'candidates', 'weeklyReports', 'taHistoricalImports', 'taCvShares', 'taRecruiters', 'healthAssessments', 'recruitIqAssessments', 'recruitIqJobs', 'recruitIqCandidates', 'recruitIqMatches', 'recruitIqProcessingJobs'];
+  const crmCollections = requested.filter(name => !TA_COLLECTIONS.has(name));
+  const talentCollections = requested.filter(name => TA_COLLECTIONS.has(name));
+  const crmRead = usingPostgres ? readFreshPostgresDatabase(database, crmCollections) : Promise.resolve(readDatabase(database, crmCollections));
+  const [crmData, talentData] = await Promise.all([crmRead, readFreshPostgresDatabase(talentDatabase, talentCollections)]);
+  const merged = { ...talentData, ...crmData };
+  Object.defineProperty(merged, '__versions', { value: new Map([...crmData.__versions, ...talentData.__versions]) });
+  return merged;
+};
+const save = db => {
+  if (!talentDatabase) return writeDatabase(database, db);
+  const crmData = { ...db }, talentData = { ...db };
+  for (const name of TA_COLLECTIONS) crmData[name] = [];
+  for (const name of Object.keys(db)) if (TA_COLLECTIONS.has(name)) talentData[name] = db[name];
+  crmData.__versions = new Map([...db.__versions].filter(([key]) => !TA_COLLECTIONS.has(key.split('/')[0])));
+  talentData.__versions = new Map([...db.__versions].filter(([key]) => TA_COLLECTIONS.has(key.split('/')[0])));
+  writeDatabase(database, crmData);
+  writePostgresDatabase(talentDatabase, talentData, false);
+};
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const now = () => new Date().toISOString();
 
@@ -3496,6 +3544,7 @@ function shutdown() {
     try {
       if (usingPostgres) await closeDatabase(database);
       else database.close();
+      if (talentDatabase) await closeDatabase(talentDatabase);
     } catch (err) { console.error('Database shutdown error:', err.message); }
     process.exit(0);
   });

@@ -1,7 +1,7 @@
 {
   "name": "company-crm",
   "version": "1.2.0",
-  "description": "Right Head CRM with Neon PostgreSQL persistence, client management, calls, follow-ups, campaigns, tasks, deals, reports, CSV/Excel import/export and AI features.",
+  "description": "Right Head CRM with Supabase PostgreSQL persistence, client management, calls, follow-ups, campaigns, tasks, deals, reports, CSV/Excel import/export and AI features.",
   "main": "server.js",
   "private": true,
   "engines": {
@@ -11,8 +11,9 @@
     "setup": "node scripts/setup.js",
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check lib/database-postgres.js && node --check scripts/import-csv.js",
-    "check-neon": "node --env-file-if-exists=.env scripts/check-neon.js"
+    "check": "node --check server.js && node --check lib/database-postgres.js && node --check scripts/import-csv.js && node --check scripts/migrate-postgres-to-supabase.js",
+    "check-supabase": "node --env-file-if-exists=.env scripts/check-supabase.js",
+    "migrate-supabase": "node --env-file-if-exists=.env scripts/migrate-postgres-to-supabase.js"
   },
   "dependencies": {
     "express": "^4.19.2",

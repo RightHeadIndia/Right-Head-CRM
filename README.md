@@ -1,12 +1,12 @@
 # Company CRM
 
-A CRM for a sales / outreach team: lead and communication statuses, calling, follow-up reminders, client replies, onboarding, red zone, mass mailing and automated sequences, tasks, deals, reports, templates, CSV/Excel import and export, and configurable AI. Production persistence uses Neon PostgreSQL through `DATABASE_URL`; the existing SQLite adapter remains for isolated compatibility tests. Existing record payloads and saved integration credentials remain encrypted with AES-256-GCM.
+A CRM for a sales / outreach team: lead and communication statuses, calling, follow-up reminders, client replies, onboarding, red zone, mass mailing and automated sequences, tasks, deals, reports, templates, CSV/Excel import and export, and configurable AI. CRM persistence uses the existing PostgreSQL database through `DATABASE_URL`; Talent Acquisition can use a separate Supabase project. The existing SQLite adapter remains for local development and isolated compatibility tests. Existing record payloads and saved integration credentials remain encrypted with AES-256-GCM.
 
 ## Quick start
 
 1. Install **Node.js 22.16 or newer** (24 recommended) from https://nodejs.org.
-2. Set `DATABASE_URL`, `APP_PASSWORD`, `CRM_LOGIN_PASSWORD`, `TALENT_LOGIN_PASSWORD`, and `CRM_ENCRYPTION_KEY` in `.env` or your hosting provider. Use separate, unique passwords of at least 12 characters for CRM and Talent Acquisition.
-3. In Neon Console, open the intended project/database and run `database/schema.sql` in SQL Editor. The schema uses `CREATE TABLE IF NOT EXISTS` and does not delete existing records.
+2. Set `DATABASE_URL` for the existing CRM database, `SUPABASE_DB_URL` for Talent Acquisition, plus `APP_PASSWORD`, `CRM_LOGIN_PASSWORD`, `TALENT_LOGIN_PASSWORD`, and `CRM_ENCRYPTION_KEY` in `.env` or your hosting provider. Use separate, unique passwords of at least 12 characters for CRM and Talent Acquisition.
+3. In Supabase, open the intended project and run `database/schema.sql` in the SQL Editor. The schema uses `CREATE TABLE IF NOT EXISTS` and does not delete existing records.
 4. Install and start:
 
 ```
@@ -16,21 +16,23 @@ npm start
 
 Open http://localhost:3000 for the Right Head Management workspace selector. CRM signs in as `contact@righthead.in`; Talent Acquisition signs in as `avvni.sharrma@righthead.in`. HR Health Check is hosted in this app and saves completed reports in the encrypted database.
 
-**Existing encrypted Neon database:** use the exact `CRM_ENCRYPTION_KEY` already associated with that database. Do not run `npm run setup` to generate a replacement key. A different key makes the existing records unreadable. If you need a blank CRM, use a separate Neon database; do not truncate the existing database.
+**Moving from Neon:** set the current Neon URL as `DATABASE_URL` and the new Supabase PostgreSQL URL as `SUPABASE_DB_URL`, then run `npm run migrate-supabase`. The migration copies encrypted records and metadata in a transaction and stops if the Supabase target already contains data. Keep the exact existing `CRM_ENCRYPTION_KEY`. After verifying the CRM against Supabase, set `SUPABASE_DB_URL` in your hosting environment and retain the Neon URL until the move is confirmed.
 
 `npm test` runs the automated SQLite compatibility tests in an isolated temporary database. `npm run check` checks JavaScript syntax.
 
 ### Database notes
-Production requires `DATABASE_URL` and does not fall back to SQLite. Explicit `CRM_DB_FILE` is accepted only for isolated local compatibility tests. The PostgreSQL adapter uses the existing encrypted record format and the same `records` and `meta` tables. Do not run the legacy SQLite-to-Neon migration again if the Neon database already contains your records.
+Production requires `DATABASE_URL` for the existing CRM database and does not fall back to SQLite. Local development uses `data/crm.sqlite` when `DATABASE_URL` is absent. The PostgreSQL adapter uses the existing encrypted record format and the same `records` and `meta` tables.
 
-## Neon Console connection
+**Separate Talent Acquisition database.** Set `SUPABASE_DB_URL` (or `TALENT_SUPABASE_DB_URL`) to the Supabase PostgreSQL connection string for Talent Acquisition. CRM data continues using `DATABASE_URL`. Talent Acquisition records use the same `CRM_ENCRYPTION_KEY`; on first startup, records are copied from the CRM database only when the Talent Acquisition collections in Supabase are empty. Both projects need the `records` and `meta` tables, which the app creates automatically.
 
-- Set `DATABASE_URL` to the connection string copied from Neon Console → **Connect**. Keep the URL private.
+## Supabase connection
+
+- In Supabase Project Settings → **Database**, copy a PostgreSQL connection string and set it as `SUPABASE_DB_URL`. Keep the URL private.
 - Set `CRM_ENCRYPTION_KEY` to the original key if reusing an existing encrypted database. For a new empty database, generate a 32-byte base64 key and store it securely.
 - Set `APP_PASSWORD` to a strong password of at least 12 characters.
-- Render: add those values in the service's **Environment** settings. `NODE_ENV=production` requires `DATABASE_URL`; a missing or broken Neon connection stops startup rather than using a local database.
-- Run `database/schema.sql` in Neon SQL Editor, or allow the server to create the same tables on startup. This does not copy or remove client data.
-- For a non-destructive connection check, use `node scripts/check-neon.js` after configuring `.env`.
+- Render: add `DATABASE_URL` for the CRM and `SUPABASE_DB_URL` for Talent Acquisition in the service's **Environment** settings. `NODE_ENV=production` requires the CRM PostgreSQL URL; missing or broken connections stop startup rather than using a local database.
+- Run `database/schema.sql` in the Supabase SQL Editor, or allow the server to create the same tables on startup.
+- For a connection check, use `npm run check-supabase` after configuring `.env`.
 
 ## Using it
 

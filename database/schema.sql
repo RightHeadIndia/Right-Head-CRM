@@ -1,4 +1,4 @@
--- Right Head CRM PostgreSQL schema for Neon.
+-- Right Head CRM PostgreSQL schema for Supabase (also compatible with Neon).
 -- Safe to run repeatedly. This script never deletes or truncates data.
 BEGIN;
 CREATE TABLE IF NOT EXISTS public.records (
