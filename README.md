@@ -5,8 +5,8 @@ A CRM for a sales / outreach team: lead and communication statuses, calling, fol
 ## Quick start
 
 1. Install **Node.js 22.16 or newer** (24 recommended) from https://nodejs.org.
-2. Set `DATABASE_URL` for the existing CRM database, `SUPABASE_DB_URL` for Talent Acquisition, plus `APP_PASSWORD`, `CRM_LOGIN_PASSWORD`, `TALENT_LOGIN_PASSWORD`, and `CRM_ENCRYPTION_KEY` in `.env` or your hosting provider. Use separate, unique passwords of at least 12 characters for CRM and Talent Acquisition.
-3. In Supabase, open the intended project and run `database/schema.sql` in the SQL Editor. The schema uses `CREATE TABLE IF NOT EXISTS` and does not delete existing records.
+2. Set `DATABASE_URL` to Main CRM Supabase Project 1 and `SUPABASE_DB_URL` to Talent Acquisition Supabase Project 2, plus the existing `APP_PASSWORD`, `CRM_LOGIN_PASSWORD`, `TALENT_LOGIN_PASSWORD`, and `CRM_ENCRYPTION_KEY`. Preserve existing authentication values when migrating.
+3. Run `database/schema.sql` in the SQL Editor of both Supabase projects. The schema uses `CREATE TABLE IF NOT EXISTS` and does not delete existing records.
 4. Install and start:
 
 ```
@@ -16,25 +16,29 @@ npm start
 
 Open http://localhost:3000 for the Right Head Management workspace selector. CRM signs in as `contact@righthead.in`; Talent Acquisition signs in as `avvni.sharrma@righthead.in`. HR Health Check is hosted in this app and saves completed reports in the encrypted database.
 
-**Moving from Neon:** set the current Neon URL as `DATABASE_URL` and the new Supabase PostgreSQL URL as `SUPABASE_DB_URL`, then run `npm run migrate-supabase`. The migration copies encrypted records and metadata in a transaction and stops if the Supabase target already contains data. Keep the exact existing `CRM_ENCRYPTION_KEY`. After verifying the CRM against Supabase, set `SUPABASE_DB_URL` in your hosting environment and retain the Neon URL until the move is confirmed.
+## Deploy on Render
+
+The repository includes `render.yaml` for a Render web service. Push the repository to GitHub, then in Render choose **New → Blueprint** and connect that repository. During setup, provide the six prompted environment values from your private `.env`: `DATABASE_URL`, `SUPABASE_DB_URL`, `APP_PASSWORD`, `CRM_LOGIN_PASSWORD`, `TALENT_LOGIN_PASSWORD`, and `CRM_ENCRYPTION_KEY`. Keep the two database URLs pointed at their separate Supabase projects. `NODE_ENV` is set to `production` by the Blueprint, and Render supplies `PORT` automatically. The free plan may spin down when idle; choose a paid instance in Render if the app needs to stay continuously available.
+
+**Moving from Neon to two Supabase projects:** the old `migrate-supabase` command is a full-database, single-target migration and is blocked when `SUPABASE_DB_URL` is configured. Do not use it for this split. First restore access to Neon, review the available exports, approve the collection/file mapping, and then use a collection-specific migration. No records are copied automatically at startup. Preserve the exact existing `CRM_ENCRYPTION_KEY` and authentication settings.
 
 `npm test` runs the automated SQLite compatibility tests in an isolated temporary database. `npm run check` checks JavaScript syntax.
 
 ### Database notes
-Production requires `DATABASE_URL` for the existing CRM database and does not fall back to SQLite. Local development uses `data/crm.sqlite` when `DATABASE_URL` is absent. The PostgreSQL adapter uses the existing encrypted record format and the same `records` and `meta` tables.
+Production requires both `DATABASE_URL` and `SUPABASE_DB_URL` and does not fall back to SQLite. `DATABASE_URL` is Main CRM Supabase Project 1; `SUPABASE_DB_URL` is Talent Acquisition Supabase Project 2. Local development uses `data/crm.sqlite` for Main CRM when `DATABASE_URL` is absent. Both PostgreSQL projects use the same encrypted record format and the `records` and `meta` tables.
 
 If the CRM PostgreSQL service is temporarily unavailable but Talent Acquisition must remain online, set `TALENT_ONLY_MODE=1` in the hosting environment. The app then serves Talent Acquisition from Supabase and returns HTTP 503 for CRM workspace routes; it does not write CRM changes to temporary local storage. Remove this flag after the CRM database is accessible again.
 
-**Separate Talent Acquisition database.** Set `SUPABASE_DB_URL` (or `TALENT_SUPABASE_DB_URL`) to the Supabase PostgreSQL connection string for Talent Acquisition. CRM data continues using `DATABASE_URL`. Talent Acquisition records use the same `CRM_ENCRYPTION_KEY`; on first startup, records are copied from the CRM database only when the Talent Acquisition collections in Supabase are empty. Both projects need the `records` and `meta` tables, which the app creates automatically.
+**Separate Talent Acquisition database.** Set `SUPABASE_DB_URL` to the Supabase PostgreSQL connection string for Talent Acquisition. CRM data continues using `DATABASE_URL`. Both connections use separate PostgreSQL pools. TA records use the same `CRM_ENCRYPTION_KEY`; the app never moves records between projects automatically.
 
 ## Supabase connection
 
-- In Supabase Project Settings → **Database**, copy a PostgreSQL connection string and set it as `SUPABASE_DB_URL`. Keep the URL private.
+- In each Supabase project's Settings → **Database**, copy its PostgreSQL connection string. Set Project 1 as `DATABASE_URL` and Project 2 as `SUPABASE_DB_URL`. Keep both URLs private.
 - Set `CRM_ENCRYPTION_KEY` to the original key if reusing an existing encrypted database. For a new empty database, generate a 32-byte base64 key and store it securely.
 - Set `APP_PASSWORD` to a strong password of at least 12 characters.
-- Render: add `DATABASE_URL` for the CRM and `SUPABASE_DB_URL` for Talent Acquisition in the service's **Environment** settings. `NODE_ENV=production` requires the CRM PostgreSQL URL; missing or broken connections stop startup rather than using a local database.
-- Run `database/schema.sql` in the Supabase SQL Editor, or allow the server to create the same tables on startup.
-- For a connection check, use `npm run check-supabase` after configuring `.env`.
+- Render: add both project URLs and the unchanged authentication/encryption variables in the service's **Environment** settings. Missing or broken production connections stop startup rather than using a local database.
+- Run `database/schema.sql` in both Supabase SQL Editors, or allow the server to create the same tables on startup.
+- Check Project 1 with `npm run check-main-db` and Project 2 with `npm run check-supabase`.
 
 ## Using it
 

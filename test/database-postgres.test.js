@@ -95,6 +95,22 @@ test('PostgreSQL SSL settings respect connection-string modes without the pg con
   assert.deepEqual(postgresConnectionOptions('postgresql://user:pass@db.example.test/app').ssl, { rejectUnauthorized: false });
 });
 
+test('the implicit PostgreSQL connection selects Main CRM when both project URLs are configured', () => {
+  const oldMain = process.env.DATABASE_URL;
+  const oldTalent = process.env.SUPABASE_DB_URL;
+  try {
+    process.env.DATABASE_URL = 'postgresql://crm:secret@crm-project.example.test/main';
+    process.env.SUPABASE_DB_URL = 'postgresql://ta:secret@ta-project.example.test/talent';
+    assert.equal(new URL(postgresConnectionOptions().connectionString).hostname, 'crm-project.example.test');
+    assert.equal(new URL(postgresConnectionOptions(process.env.SUPABASE_DB_URL).connectionString).hostname, 'ta-project.example.test');
+  } finally {
+    if (oldMain === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = oldMain;
+    if (oldTalent === undefined) delete process.env.SUPABASE_DB_URL;
+    else process.env.SUPABASE_DB_URL = oldTalent;
+  }
+});
+
 test('PostgreSQL adapter refreshes after a conflict and accepts a later write', async () => {
   FakePool.records = new Map();
   FakePool.metadata = new Map();

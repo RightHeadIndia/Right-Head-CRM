@@ -11,11 +11,13 @@
     "setup": "node scripts/setup.js",
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check lib/database-postgres.js && node --check scripts/import-csv.js && node --check scripts/migrate-postgres-to-supabase.js",
+    "check": "node --check server.js && node --check lib/database-postgres.js && node --check scripts/import-csv.js && node --check scripts/check-neon.js && node --check scripts/check-supabase.js && node --check scripts/migrate-postgres-to-supabase.js && node --check scripts/migrate-sqlite-to-neon.js && node --check scripts/setup.js",
+    "check-main-db": "node --env-file-if-exists=.env scripts/check-neon.js",
     "check-supabase": "node --env-file-if-exists=.env scripts/check-supabase.js",
     "migrate-supabase": "node --env-file-if-exists=.env scripts/migrate-postgres-to-supabase.js"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "express": "^4.19.2",
     "mammoth": "^1.13.0",
     "nodemailer": "^6.9.14",

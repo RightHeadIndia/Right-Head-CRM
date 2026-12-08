@@ -2,8 +2,8 @@
 const { Client } = require('pg');
 const { postgresConnectionOptions } = require('../lib/database-postgres');
 (async () => {
-  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set. Copy the Neon connection string into your environment.');
-  const client = new Client({ ...postgresConnectionOptions(), connectionTimeoutMillis: 10000 });
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set. Add the Main CRM Supabase PostgreSQL connection string.');
+  const client = new Client({ ...postgresConnectionOptions(process.env.DATABASE_URL), connectionTimeoutMillis: 10000 });
   try {
     await client.connect();
     const ping = await client.query('SELECT current_database() AS database_name, current_user AS database_user');
@@ -11,7 +11,7 @@ const { postgresConnectionOptions } = require('../lib/database-postgres');
     console.log('Connected to PostgreSQL successfully.');
     console.log(`Database: ${ping.rows[0].database_name}`);
     console.log(`Required tables found: ${tables.rows.map(r => r.table_name).join(', ') || 'none yet'}`);
-    if (tables.rows.length !== 2) console.log('Next: run database/schema.sql in Neon SQL Editor.');
+    if (tables.rows.length !== 2) console.log('Next: run database/schema.sql in the Main CRM Supabase SQL Editor.');
     else {
       const counts = await client.query('SELECT collection, COUNT(*)::int AS total FROM public.records GROUP BY collection ORDER BY collection');
       console.log('Record counts:');

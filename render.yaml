@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: right-head-crm
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_DB_URL
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: CRM_LOGIN_PASSWORD
+        sync: false
+      - key: TALENT_LOGIN_PASSWORD
+        sync: false
+      - key: CRM_ENCRYPTION_KEY
+        sync: false

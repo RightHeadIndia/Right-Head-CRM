@@ -3,6 +3,9 @@ const { Client } = require('pg');
 const { postgresConnectionOptions } = require('../lib/database-postgres');
 
 async function main() {
+  if (process.env.SUPABASE_DB_URL) {
+    throw new Error('This legacy migrator copies every collection into one database and is unsafe for separate CRM and TA Supabase projects. No data was copied. Use a collection-specific migration only after its mapping is approved.');
+  }
   const sourceUrl = process.env.DATABASE_URL;
   const targetUrl = process.env.SUPABASE_DB_URL;
   if (!sourceUrl) throw new Error('DATABASE_URL must contain the source Neon PostgreSQL connection string.');

@@ -150,10 +150,10 @@ async function importCsvFile(filePath) {
   const objects = rowsToObjects(rawTable);
   console.log(`Found ${objects.length} data rows in file.`);
 
-  const usingPostgres = Boolean(process.env.SUPABASE_DB_URL || process.env.DATABASE_URL);
-  if (!usingPostgres && process.env.NODE_ENV === 'production') throw new Error('SUPABASE_DB_URL is required in production.');
-  if (!usingPostgres && !process.env.CRM_DB_FILE) throw new Error('Set SUPABASE_DB_URL to import into Supabase. For isolated local tests, explicitly set CRM_DB_FILE.');
-  const database = usingPostgres ? await openPostgresDatabase() : openSQLiteDatabase(DB_FILE);
+  const usingPostgres = Boolean(process.env.DATABASE_URL);
+  if (!usingPostgres && process.env.NODE_ENV === 'production') throw new Error('DATABASE_URL is required in production for Main CRM imports.');
+  if (!usingPostgres && !process.env.CRM_DB_FILE) throw new Error('Set DATABASE_URL to import into Main CRM Supabase. For isolated local tests, explicitly set CRM_DB_FILE.');
+  const database = usingPostgres ? await openPostgresDatabase(process.env.DATABASE_URL) : openSQLiteDatabase(DB_FILE);
   const db = readDatabase(database);
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const now = () => new Date().toISOString();

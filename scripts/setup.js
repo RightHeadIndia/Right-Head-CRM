@@ -10,12 +10,12 @@ if (fs.existsSync(file)) {
 }
 const password = crypto.randomBytes(18).toString('base64url');
 const key = crypto.randomBytes(32).toString('base64');
-fs.writeFileSync(file, `SUPABASE_DB_URL=\nAPP_PASSWORD=${password}\nCRM_ENCRYPTION_KEY=${key}\n`, { mode: 0o600 });
+fs.writeFileSync(file, `DATABASE_URL=\nSUPABASE_DB_URL=\nAPP_PASSWORD=${password}\nCRM_ENCRYPTION_KEY=${key}\nCRM_LOGIN_PASSWORD=\nTALENT_LOGIN_PASSWORD=\n`, { mode: 0o600 });
 console.log(`Created .env
 
-  Login password : ${password}
+  Session signing secret : ${password}
   Encryption key : ${key}
 
 Save BOTH in your company password manager.
 Backups can only be opened with the same encryption key. If you lose it, the data cannot be recovered.
-Add your Supabase PostgreSQL connection string as SUPABASE_DB_URL before starting. If connecting to an existing encrypted database, replace the generated key with its original key. Never change the key for an existing database.\nNext: npm start   then open http://localhost:3000`);
+Set DATABASE_URL to the Main CRM Supabase PostgreSQL URL and SUPABASE_DB_URL to the separate Talent Acquisition Supabase URL. Add the existing CRM_LOGIN_PASSWORD and TALENT_LOGIN_PASSWORD values; setup never creates or resets user accounts. If connecting to existing encrypted data, use its original CRM_ENCRYPTION_KEY. Never change that key without re-encrypting the data.\nNext: npm start   then open http://localhost:3000`);

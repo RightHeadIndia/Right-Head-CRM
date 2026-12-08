@@ -3,6 +3,9 @@ const { DatabaseSync } = require('node:sqlite');
 const { Client } = require('pg');
 
 async function main() {
+  if (process.env.SUPABASE_DB_URL) {
+    throw new Error('This legacy migrator copies every SQLite collection into one database and is unsafe for separate CRM and TA Supabase projects. No data was copied. Use a collection-specific migration only after its mapping is approved.');
+  }
   if (!process.env.DATABASE_URL) {
     throw new Error('DATABASE_URL is missing from .env');
   }

@@ -31,11 +31,14 @@ async function startCRM() {
 // TALENT_ONLY_MODE=1, an unavailable Neon database pauses CRM routes while
 // keeping Talent Acquisition online against its independent Supabase database.
 let usingPostgres = Boolean(process.env.DATABASE_URL);
-const talentPostgresUrl = process.env.TALENT_SUPABASE_DB_URL || process.env.DATABASE_URLSB || process.env.SUPABASE_DB_URL;
+const talentPostgresUrl = process.env.SUPABASE_DB_URL;
 const DB_FILE = process.env.CRM_DB_FILE || path.join(__dirname, 'data', 'crm.sqlite');
 const LEGACY_DB_FILE = path.join(__dirname, 'data', 'db.json');
 const talentDatabase = talentPostgresUrl ? await openPostgresDatabase(talentPostgresUrl) : null;
 const talentOnlyMode = process.env.TALENT_ONLY_MODE === '1';
+if (process.env.NODE_ENV === 'production' && !talentDatabase) {
+  throw new Error('SUPABASE_DB_URL is required in production for the separate Talent Acquisition database.');
+}
 if (process.env.NODE_ENV === 'production' && !usingPostgres && !talentOnlyMode) {
   if (talentDatabase) await closeDatabase(talentDatabase);
   throw new Error('DATABASE_URL is required in production for the existing CRM database. Set TALENT_ONLY_MODE=1 only when the CRM database is temporarily unavailable.');
@@ -44,7 +47,7 @@ if (talentOnlyMode && !talentDatabase) throw new Error('TALENT_ONLY_MODE require
 let crmUnavailable = false;
 let database;
 if (usingPostgres) {
-  try { database = await openPostgresDatabase(); }
+  try { database = await openPostgresDatabase(process.env.DATABASE_URL); }
   catch (error) {
     if (!talentOnlyMode || !talentDatabase) {
       if (talentDatabase) await closeDatabase(talentDatabase).catch(() => {});
@@ -64,18 +67,6 @@ const writeDatabase = usingPostgres ? writePostgresDatabase : writeSQLiteDatabas
 const readRecord = usingPostgres ? readPostgresRecord : readSQLiteRecord;
 const updateRecords = usingPostgres ? updatePostgresRecords : updateSQLiteRecords;
 const TA_COLLECTIONS = new Set(['candidates', 'weeklyReports', 'taHistoricalImports', 'taCvShares', 'taRecruiters', 'recruitIqAssessments', 'recruitIqJobs', 'recruitIqCandidates', 'recruitIqMatches', 'recruitIqProcessingJobs']);
-if (talentDatabase) {
-  const source = readDatabase(database, [...TA_COLLECTIONS]);
-  const target = readPostgresDatabase(talentDatabase, [...TA_COLLECTIONS]);
-  const sourceHasTalentRecords = [...TA_COLLECTIONS].some(name => source[name]?.length);
-  const targetHasTalentRecords = [...TA_COLLECTIONS].some(name => target[name]?.length);
-  if (sourceHasTalentRecords && !targetHasTalentRecords) {
-    const initialTalentData = { ...target, ...source };
-    Object.defineProperty(initialTalentData, '__versions', { value: target.__versions });
-    writePostgresDatabase(talentDatabase, initialTalentData, false);
-    await flushPostgres(talentDatabase);
-  }
-}
 const flush = async db => {
   if (usingPostgres) await flushPostgres(db);
   if (talentDatabase) await flushPostgres(talentDatabase);
