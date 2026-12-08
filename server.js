@@ -27,15 +27,38 @@ if (LOGIN_CREDENTIALS.crm.password === LOGIN_CREDENTIALS.talent.password) {
   throw new Error('CRM_LOGIN_PASSWORD and TALENT_LOGIN_PASSWORD must be different.');
 }
 async function startCRM() {
-// Production uses Neon whenever DATABASE_URL is set. SQLite is available only
-// for explicit local test/development runs with CRM_DB_FILE configured.
-const usingPostgres = Boolean(process.env.DATABASE_URL);
+// Production uses Neon for CRM and Supabase for Talent Acquisition. When
+// TALENT_ONLY_MODE=1, an unavailable Neon database pauses CRM routes while
+// keeping Talent Acquisition online against its independent Supabase database.
+let usingPostgres = Boolean(process.env.DATABASE_URL);
 const talentPostgresUrl = process.env.TALENT_SUPABASE_DB_URL || process.env.DATABASE_URLSB || process.env.SUPABASE_DB_URL;
-if (!usingPostgres && process.env.NODE_ENV === 'production') throw new Error('DATABASE_URL is required in production for the existing CRM database.');
 const DB_FILE = process.env.CRM_DB_FILE || path.join(__dirname, 'data', 'crm.sqlite');
 const LEGACY_DB_FILE = path.join(__dirname, 'data', 'db.json');
-const database = usingPostgres ? await openPostgresDatabase() : openSQLiteDatabase(DB_FILE, LEGACY_DB_FILE);
 const talentDatabase = talentPostgresUrl ? await openPostgresDatabase(talentPostgresUrl) : null;
+const talentOnlyMode = process.env.TALENT_ONLY_MODE === '1';
+if (process.env.NODE_ENV === 'production' && !usingPostgres && !talentOnlyMode) {
+  if (talentDatabase) await closeDatabase(talentDatabase);
+  throw new Error('DATABASE_URL is required in production for the existing CRM database. Set TALENT_ONLY_MODE=1 only when the CRM database is temporarily unavailable.');
+}
+if (talentOnlyMode && !talentDatabase) throw new Error('TALENT_ONLY_MODE requires SUPABASE_DB_URL (or TALENT_SUPABASE_DB_URL).');
+let crmUnavailable = false;
+let database;
+if (usingPostgres) {
+  try { database = await openPostgresDatabase(); }
+  catch (error) {
+    if (!talentOnlyMode || !talentDatabase) {
+      if (talentDatabase) await closeDatabase(talentDatabase).catch(() => {});
+      throw error;
+    }
+    console.error('CRM database is unavailable; CRM routes are paused while Talent Acquisition stays online:', error.message);
+    usingPostgres = false;
+    crmUnavailable = true;
+    database = openSQLiteDatabase(DB_FILE, null);
+  }
+} else {
+  crmUnavailable = talentOnlyMode;
+  database = openSQLiteDatabase(DB_FILE, LEGACY_DB_FILE);
+}
 const readDatabase = usingPostgres ? readPostgresDatabase : readSQLiteDatabase;
 const writeDatabase = usingPostgres ? writePostgresDatabase : writeSQLiteDatabase;
 const readRecord = usingPostgres ? readPostgresRecord : readSQLiteRecord;
@@ -286,9 +309,17 @@ app.use((req, res, next) => {
     /\.(png|jpg|jpeg|svg|ico|webp|gif)$/i.test(decodedPath) ||
     decodedPath.startsWith('/vendor/');
 
+  if (crmUnavailable && (req.path === '/api/webhooks/whatsapp' || req.path === '/api/health-assessments')) {
+    return res.status(503).json({ error: 'The CRM database is unavailable. This action is paused until CRM database access is restored.' });
+  }
   if (req.path === '/api/webhooks/whatsapp' || req.path === '/api/health-assessments') return next();
   if (isPublic) return next();
   const requiredProduct = productForPath(decodedPath);
+  if (crmUnavailable && requiredProduct === 'crm') {
+    const message = 'The CRM database is unavailable. CRM workspace access is paused; Talent Acquisition remains available.';
+    if (req.path.startsWith('/api/')) return res.status(503).json({ error: message });
+    return res.status(503).send(message);
+  }
   const identity = sessionIdentity(req);
   if (identity?.product === requiredProduct) {
     if (requiredProduct === 'talent' && identity.role === 'recruiter' && (decodedPath.startsWith('/recruit-iq') || decodedPath.startsWith('/api/recruit-iq'))) {

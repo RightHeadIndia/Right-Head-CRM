@@ -23,6 +23,8 @@ Open http://localhost:3000 for the Right Head Management workspace selector. CRM
 ### Database notes
 Production requires `DATABASE_URL` for the existing CRM database and does not fall back to SQLite. Local development uses `data/crm.sqlite` when `DATABASE_URL` is absent. The PostgreSQL adapter uses the existing encrypted record format and the same `records` and `meta` tables.
 
+If the CRM PostgreSQL service is temporarily unavailable but Talent Acquisition must remain online, set `TALENT_ONLY_MODE=1` in the hosting environment. The app then serves Talent Acquisition from Supabase and returns HTTP 503 for CRM workspace routes; it does not write CRM changes to temporary local storage. Remove this flag after the CRM database is accessible again.
+
 **Separate Talent Acquisition database.** Set `SUPABASE_DB_URL` (or `TALENT_SUPABASE_DB_URL`) to the Supabase PostgreSQL connection string for Talent Acquisition. CRM data continues using `DATABASE_URL`. Talent Acquisition records use the same `CRM_ENCRYPTION_KEY`; on first startup, records are copied from the CRM database only when the Talent Acquisition collections in Supabase are empty. Both projects need the `records` and `meta` tables, which the app creates automatically.
 
 ## Supabase connection
