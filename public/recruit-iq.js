@@ -3,11 +3,20 @@ const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const STATUSES = ['Shortlisted', 'Hold', 'Rejected', 'Interview Scheduled', 'Interviewed', 'Selected', 'Offered', 'Joined'];
-const DIMENSIONS = ['Skills', 'Relevant experience', 'Industry experience', 'Role and responsibilities', 'Education', 'Tools and certifications'];
-const DEFAULT_WEIGHTS = [30, 20, 15, 15, 10, 10];
+const DIMENSIONS = [
+  'Skills',
+  'Relevant domain experience',
+  'Job responsibilities',
+  'Relevant experience duration',
+  'Education',
+  'Location and availability',
+  'CTC compatibility'
+];
+const DEFAULT_WEIGHTS = [30, 25, 20, 10, 5, 5, 5];
 let state = { dashboard: {}, jobs: [], candidates: [], matches: [], processing: [] };
 let editingJobId = '';
-let currentPage = 'dashboard';
+let currentPage = 'jobs';
+let activeResultCandidateIds = null;
 const debounce = (callback, delay = 180) => {
   let timer;
   return (...args) => { clearTimeout(timer); timer = setTimeout(() => callback(...args), delay); };
@@ -62,16 +71,28 @@ function setMessage(selector, message, error = false) {
 function splitLines(value) { return value.split(/\r?\n/).map(line => line.trim()).filter(Boolean); }
 function setLines(selector, value) { $(selector).value = Array.isArray(value) ? value.join('\n') : ''; }
 function fillWeights(weights = {}) {
-  $('#weightFields').innerHTML = DIMENSIONS.map((name, index) => `<label>${escapeHtml(name)} <input type="number" min="0" max="100" step="1" data-weight="${escapeHtml(name)}" value="${Number(weights[name] ?? DEFAULT_WEIGHTS[index])}"></label>`).join('');
+  const sum = DIMENSIONS.reduce((total, name) => total + (Number(weights[name]) || 0), 0);
+  const useDefault = sum !== 100;
+  $('#weightFields').innerHTML = DIMENSIONS.map((name, index) => `<label>${escapeHtml(name)} %<input type="number" min="0" max="100" data-weight="${escapeHtml(name)}" value="${useDefault ? DEFAULT_WEIGHTS[index] : (Number(weights[name]) || 0)}"></label>`).join('');
 }
 function currentRequirements() {
   return {
     weights: Object.fromEntries($$('[data-weight]').map(input => [input.dataset.weight, Number(input.value)])),
-    minExperience: $('#minExperience').value.trim(), skills: splitLines($('#jobSkills').value),
+    minExperience: $('#minExperience').value.trim(), skills: splitLines($('#jobSkills').value), preferredSkills: splitLines($('#jobPreferredSkills').value),
     mandatory: splitLines($('#jobMandatory').value), education: splitLines($('#jobEducation').value),
     industries: splitLines($('#jobIndustries').value), responsibilities: splitLines($('#jobResponsibilities').value),
     tools: splitLines($('#jobTools').value), certifications: []
   };
+}
+async function saveJobRecord(body) {
+  if (!editingJobId) return api('/jobs', { method: 'POST', body: JSON.stringify(body) });
+  try {
+    return await api(`/jobs/${encodeURIComponent(editingJobId)}`, { method: 'PUT', body: JSON.stringify(body) });
+  } catch (error) {
+    if (!/job not found/i.test(error.message)) throw error;
+    editingJobId = '';
+    return api('/jobs', { method: 'POST', body: JSON.stringify(body) });
+  }
 }
 function renderMetrics(dashboard) {
   const values = [
@@ -95,8 +116,18 @@ function renderMetrics(dashboard) {
 function renderJobs() {
   const options = state.jobs.map(job => `<option value="${escapeHtml(job.id)}">${escapeHtml(job.title)}${job.status === 'Active' ? '' : ' (Closed)'}</option>`).join('');
   const activeOptions = state.jobs.filter(job => job.status === 'Active').map(job => `<option value="${escapeHtml(job.id)}">${escapeHtml(job.title)}</option>`).join('');
-  if (currentPage === 'uploads') $('#uploadJob').innerHTML = activeOptions || '<option value="">Create an active job first</option>';
-  if (currentPage === 'matches') $('#matchJobFilter').innerHTML = `<option value="">All job openings</option>${options}`;
+  const previousUploadJob = $('#uploadJob').value;
+  $('#uploadJob').innerHTML = `<option value="">Save CVs for later matching</option>${activeOptions}`;
+  if (state.jobs.some(job => job.id === previousUploadJob && job.status === 'Active')) $('#uploadJob').value = previousUploadJob;
+  else if (state.jobs.some(job => job.status === 'Active')) $('#uploadJob').value = state.jobs.find(job => job.status === 'Active').id;
+  const previousMatchJob = $('#matchJobChoice').value || $('#matchJobFilter').value;
+  const activeJobs = state.jobs.filter(job => job.status === 'Active');
+  $('#matchJobChoice').innerHTML = activeJobs.map(job => `<option value="${escapeHtml(job.id)}">${escapeHtml(job.title)}</option>`).join('') || '<option value="">Save an active JD first</option>';
+  $('#matchJobFilter').innerHTML = `<option value="">All job openings</option>${options}`;
+  if (state.jobs.some(job => job.id === previousMatchJob && job.status === 'Active')) {
+    $('#matchJobChoice').value = previousMatchJob;
+    $('#matchJobFilter').value = previousMatchJob;
+  }
   if (currentPage === 'reports') {
     $('#exportJob').innerHTML = `<option value="">All job openings</option>${options}`;
     $('#exportCandidate').innerHTML = `<option value="">All candidates</option>${state.candidates.map(candidate => `<option value="${escapeHtml(candidate.id)}">${escapeHtml(candidate.name)}</option>`).join('')}`;
@@ -108,6 +139,41 @@ function renderJobs() {
 }
 function candidateFor(id) { return state.candidates.find(candidate => candidate.id === id); }
 function jobFor(id) { return state.jobs.find(job => job.id === id); }
+function renderExistingCandidates() {
+  const list = $('#existingCandidateList');
+  if (!list) return;
+  const previouslySelected = new Set($$('[data-select-candidate]:checked').map(input => input.dataset.selectCandidate));
+  const available = state.candidates.filter(candidate => candidate.hasCv).length;
+  $('.riq-candidate-list-head strong').textContent = `Saved candidates and CVs (${available} with CVs)`;
+  list.innerHTML = state.candidates.length ? state.candidates.map(candidate => {
+    const profile = candidate.profile || {};
+    const summary = [profile.location, profile.totalExperience, (profile.skills || []).slice(0, 4).join(', '), (profile.education || []).join(', ')].filter(Boolean).join(' · ') || 'Profile details are extracted after matching';
+    return `<div class="riq-candidate-row"><input type="checkbox" data-select-candidate="${escapeHtml(candidate.id)}" aria-label="Select ${escapeHtml(candidate.name)}" ${previouslySelected.has(candidate.id) ? 'checked' : ''} ${candidate.hasCv ? '' : 'disabled'}><strong>${escapeHtml(candidate.name || 'Unnamed candidate')}</strong><span>${escapeHtml(summary)}</span><span class="riq-inline"><span class="riq-badge ${candidate.hasCv ? '' : 'alert'}">${candidate.hasCv ? 'CV saved' : 'No CV'}</span>${candidate.hasCv ? `<button class="action-button" type="button" data-view-cv="${escapeHtml(candidate.id)}">View CV</button>` : ''}</span></div>`;
+  }).join('') : '<p class="riq-empty">No saved candidates yet. Add candidates or upload CVs first.</p>';
+}
+async function showCandidateCv(candidateId) {
+  const candidate = candidateFor(candidateId);
+  if (!candidate) return;
+  $('#cvPreviewTitle').textContent = `${candidate.name || 'Candidate'} · CV`;
+  $('#cvPreviewText').textContent = 'Loading saved CV…';
+  $('#cvPreviewDialog').showModal();
+  try {
+    const detail = await api(`/candidates/${encodeURIComponent(candidateId)}`);
+    $('#cvPreviewText').textContent = detail.cvText || 'No saved CV text is available for this candidate.';
+  } catch (error) {
+    $('#cvPreviewText').textContent = error.message;
+  }
+}
+function renderSimpleCandidates() {
+  const target = $('#simpleCandidateList');
+  if (!target) return;
+  const jobId = $('#matchJobChoice').value || state.jobs.find(job => job.status === 'Active')?.id;
+  const candidates = state.candidates || [];
+  target.innerHTML = candidates.length ? `<table class="riq-table"><thead><tr><th>Candidate</th><th>CV</th><th>Total score</th></tr></thead><tbody>${candidates.map(candidate => {
+    const match = state.matches.find(row => row.candidateId === candidate.id && row.jobId === jobId);
+    return `<tr><td><strong>${escapeHtml(candidate.name || 'Unnamed candidate')}</strong>${candidate.email ? `<span class="candidate-email">${escapeHtml(candidate.email)}</span>` : ''}</td><td>${candidate.hasCv ? 'Ready' : 'No CV'}</td><td>${match ? `<span class="riq-badge">${Number(match.total) || 0}%</span>` : 'Not matched'}</td></tr>`;
+  }).join('')}</tbody></table>` : '<p class="riq-empty">No candidates yet. Upload CVs or add a candidate to get started.</p>';
+}
 function uploadResult(item) {
   if (item.status !== 'processed' || !item.matchId) return '';
   const match = state.matches.find(row => row.id === item.matchId);
@@ -125,7 +191,7 @@ function uploadResult(item) {
   return `<section class="riq-upload-result" aria-label="${escapeHtml(candidate.name)} screening result"><div class="riq-result-banner"><div class="riq-result-donut" style="--score:${score}" role="img" aria-label="${score}% overall job match"><span>${score}%</span></div><div class="riq-result-title"><span class="riq-result-kicker">SCREENING COMPLETE · ${escapeHtml(match.category)}</span><h3>${escapeHtml(candidate.name)}</h3><p>${escapeHtml(job?.title || 'Job opening')} · ${match.mandatoryMet ? 'Mandatory requirements met' : 'Mandatory requirement gaps to review'}</p></div><button type="button" class="secondary-button" data-match-detail="${escapeHtml(match.id)}">View full report</button></div><div class="riq-result-facts">${summaryFact('Location', profile.location)}${summaryFact('Total experience', profile.totalExperience)}${summaryFact('Relevant experience', match.relevantExperience || profile.relevantExperience)}${summaryFact('Domain experience fit', fitScore === undefined ? 'Not Mentioned' : `${fitScore}%`)}${summaryFact('Education', (profile.education || []).join(', '))}${summaryFact('Education match', educationScore === undefined ? 'Not Mentioned' : `${educationScore}%`)}</div><div class="riq-result-detail-grid"><div class="riq-result-scorecard"><h4>JD pointer match <span>Score by requirement area</span></h4>${scoreBars}<div class="riq-result-skill-block"><strong>Matched skills</strong><div class="riq-skill-chips">${(match.matchedSkills || []).map(value => `<span class="matched">${escapeHtml(value)}</span>`).join("") || "<span>None identified</span>"}</div></div><div class="riq-result-skill-block"><strong>Skills to verify</strong><div class="riq-skill-chips">${(match.missingSkills || []).map(value => `<span class="missing">${escapeHtml(value)}</span>`).join("") || "<span>None identified</span>"}</div></div></div><div class="riq-result-insights"><article><h4>Strengths</h4>${listItems(match.strengths, 'No strengths identified in the evidence.')}</article><article><h4>Gaps to review</h4>${listItems(match.weaknesses, 'No gaps identified in the evidence.')}<p><strong>Missing skills:</strong> ${escapeHtml((match.missingSkills || []).join(', ') || 'None identified')}</p></article></div></div><p class="riq-result-recommendation"><strong>Recruiter summary:</strong> ${escapeHtml(match.recommendation || 'Review the cited evidence with the candidate.')}</p></section>`;
 }
 function renderProcessing() {
-  $('#uploadList').innerHTML = state.processing.length ? state.processing.map(item => `<article class="riq-upload-card"><div class="riq-upload-row"><strong>${escapeHtml(item.fileName)}</strong><span class="riq-badge ${item.status === 'failed' ? 'alert' : ''}">${escapeHtml(item.status)}</span><span>${escapeHtml(item.error || (item.matchId ? `Saved report for ${jobFor(item.jobId)?.title || 'job'}` : ''))}</span><span>${item.status === 'failed' ? `<button class="action-button" type="button" data-retry="${escapeHtml(item.id)}">Retry</button>` : escapeHtml(new Date(item.createdAt).toLocaleString())}</span></div>${uploadResult(item)}</article>`).join('') : '<p class="riq-empty">No CV files uploaded yet.</p>';
+  $('#uploadList').innerHTML = state.processing.length ? state.processing.map(item => `<article class="riq-upload-card"><div class="riq-upload-row"><strong>${escapeHtml(item.fileName)}</strong><span class="riq-badge ${item.status === 'failed' ? 'alert' : ''}">${escapeHtml(item.status)}</span><span>${escapeHtml(item.error || (item.matchId ? `Saved report for ${jobFor(item.jobId)?.title || 'job'}` : item.candidateId ? `Saved as ${candidateFor(item.candidateId)?.name || 'candidate CV'}; ready to select for matching` : ''))}</span><span>${item.status === 'failed' ? `<button class="action-button" type="button" data-retry="${escapeHtml(item.id)}">Retry</button>` : escapeHtml(new Date(item.createdAt).toLocaleString())}</span></div>${uploadResult(item)}</article>`).join('') : '<p class="riq-empty">No CV files uploaded yet.</p>';
 }
 function candidateRows(candidates, matchesByCandidate = null) {
   return candidates.map(candidate => {
@@ -189,18 +255,23 @@ function renderCandidates() {
 }
 function statusOptions(selected) { return STATUSES.map(status => `<option ${status === selected ? 'selected' : ''}>${escapeHtml(status)}</option>`).join(''); }
 function renderMatches() {
-  const jobId = $('#matchJobFilter').value, q = $('#matchSearch').value.trim().toLowerCase(), min = Number($('#matchMinimum').value || 0);
-  const recruiter = $('#matchRecruiterFilter') ? $('#matchRecruiterFilter').value.trim().toLowerCase() : '';
+  const jobId = $('#matchJobChoice').value || $('#matchJobFilter').value;
   const rows = state.matches.filter(match => !jobId || match.jobId === jobId)
     .map(match => ({ match, candidate: candidateFor(match.candidateId), job: jobFor(match.jobId) }))
-    .filter(({ match, candidate }) => {
-      if (!candidate || match.total < min) return false;
-      if (q && !`${candidate.name} ${candidate.email} ${candidate.phone}`.toLowerCase().includes(q)) return false;
-      if (recruiter && String(candidate.recruiter || '').trim().toLowerCase() !== recruiter) return false;
-      return true;
-    })
+    .filter(({ match, candidate }) => candidate && (!activeResultCandidateIds || activeResultCandidateIds.has(candidate.id)))
     .sort((a, b) => b.match.total - a.match.total);
-  $('#matchList').innerHTML = rows.length ? `${bulkToolbar('matches')}<table class="riq-table"><thead><tr><th><input type="checkbox" data-bulk-all="matches" aria-label="Select all visible match reports"></th><th>Compare</th><th>Candidate</th><th>Job</th><th>Score</th><th>Relevant experience</th><th>Skills</th><th>Recommendation</th><th></th></tr></thead><tbody>${rows.map(({ match, candidate, job }, index) => `<tr><td><input type="checkbox" data-bulk-select="matches" data-id="${escapeHtml(match.id)}" aria-label="Select match report for ${escapeHtml(candidate.name)}"></td><td><input aria-label="Select ${escapeHtml(candidate.name)} to compare" type="checkbox" data-compare="${escapeHtml(match.id)}" ${selectedForCompare.has(match.id) ? 'checked' : ''}></td><td><strong>${index + 1}. ${escapeHtml(candidate.name)}</strong><span class="candidate-email">${escapeHtml(candidate.email || 'Not Mentioned')}</span></td><td>${escapeHtml(job?.title || 'Archived job')}</td><td><span class="riq-badge">${match.total}% · ${escapeHtml(match.category)}</span>${match.mandatoryMet ? '' : '<span class="riq-badge alert" style="margin-left:4px">Mandatory gap</span>'}</td><td>${escapeHtml(match.relevantExperience || 'Not Mentioned')}</td><td><strong>Matched:</strong> ${escapeHtml((match.matchedSkills || []).join(', ') || 'None')}<br><strong>Missing:</strong> ${escapeHtml((match.missingSkills || []).join(', ') || 'None')}</td><td>${escapeHtml(match.recommendation || '')}</td><td><button class="action-button" type="button" data-match-detail="${escapeHtml(match.id)}">Evidence</button></td></tr>`).join('')}</tbody></table>` : '<p class="riq-empty">No saved matching results for this filter.</p>';
+  const profileText = values => (values || []).join(', ') || 'Not Mentioned';
+  const dimensionScore = (match, name) => {
+    const item = (match.dimensions || []).find(dimension => String(dimension.name).toLowerCase() === name.toLowerCase());
+    return item ? `${Number(item.score) || 0}%` : 'Not Mentioned';
+  };
+  const matchedCandidates = new Set(state.matches.filter(match => !jobId || match.jobId === jobId).map(match => match.candidateId));
+  const pending = state.candidates.filter(candidate => candidate.hasCv && !matchedCandidates.has(candidate.id)).length;
+  $('#matchList').innerHTML = rows.length ? `<p class="riq-hint">${rows.length} result(s)${pending ? ` · ${pending} CV(s) still processing or needing a retry` : ''}</p><div class="table-wrap"><table class="riq-table"><thead><tr><th>Candidate</th><th>Total match</th><th>Skills fit</th><th>Domain fit</th><th>Responsibilities fit</th><th>Location</th><th>Experience</th><th>Skills</th><th>Education</th><th>Important details</th><th>CV</th><th>Report</th></tr></thead><tbody>${rows.map(({ match, candidate }, index) => {
+    const p = candidate.profile || {};
+    const important = [p.designation, p.currentCompany, ...(p.industries || []), ...(p.certifications || []), ...(p.tools || [])].filter(Boolean).join(' · ') || 'Not Mentioned';
+    return `<tr><td><strong>${index + 1}. ${escapeHtml(candidate.name)}</strong></td><td><span class="riq-badge">${Number(match.total) || 0}%</span>${match.mandatoryMet ? '' : '<span class="riq-badge alert">Requirements to review</span>'}</td><td>${escapeHtml(dimensionScore(match, 'Skills'))}</td><td>${escapeHtml(dimensionScore(match, 'Relevant domain experience'))}</td><td>${escapeHtml(dimensionScore(match, 'Job responsibilities'))}</td><td>${escapeHtml(p.location || 'Not Mentioned')}</td><td>${escapeHtml(p.totalExperience || 'Not Mentioned')}<span class="candidate-email">Relevant: ${escapeHtml(match.relevantExperience || p.relevantExperience || 'Not Mentioned')}</span></td><td>${escapeHtml(profileText(p.skills))}</td><td>${escapeHtml(profileText(p.education))}</td><td>${escapeHtml(important)}<span class="candidate-email">Notice: ${escapeHtml(p.noticePeriod || 'Not Mentioned')} · Current CTC: ${escapeHtml(p.currentCtc || 'Not Mentioned')} · Expected CTC: ${escapeHtml(p.expectedCtc || 'Not Mentioned')}</span></td><td><button class="action-button" type="button" data-view-cv="${escapeHtml(candidate.id)}">View CV</button></td><td><button class="action-button" type="button" data-match-detail="${escapeHtml(match.id)}">View report</button></td></tr>`;
+  }).join('')}</tbody></table></div>` : `<p class="riq-empty">${state.matches.some(match => !jobId || match.jobId === jobId) ? 'No results match this filter.' : `No match results yet. ${state.candidates.some(candidate => candidate.hasCv) ? 'Upload a job description and match the saved CVs.' : 'No saved candidate CVs are available yet.'}`}</p>`;
   syncBulkActions();
 }
 function renderShortlist() {
@@ -224,6 +295,10 @@ function renderShortlist() {
 function renderAll() {
   updateRecruiterFilterOptions();
   renderJobs();
+  renderExistingCandidates();
+  renderSimpleCandidates();
+  renderProcessing();
+  renderMatches();
   if (currentPage === 'dashboard') renderMetrics(state.dashboard || {});
   else if (currentPage === 'uploads') renderProcessing();
   else if (currentPage === 'candidates') renderCandidates();
@@ -247,15 +322,17 @@ function choosePage(page) {
   currentPage = page;
   $$('.riq-tabs [role=tab]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.page === page)));
   $$('[data-view]').forEach(view => { view.hidden = view.dataset.view !== page; });
-  refresh().catch(error => alert(error.message));
+  return refresh().catch(error => alert(error.message));
 }
 function loadJobIntoForm(job) {
   editingJobId = job?.id || '';
+  $('#saveJobButton').textContent = editingJobId ? 'Update JD and continue to CVs' : 'Save JD and continue to CVs';
   $('#jobTitle').value = job?.title || '';
   $('#jobDescription').value = job?.description || '';
   const req = job?.requirements || {};
   $('#minExperience').value = req.minExperience || '';
   setLines('#jobSkills', req.skills);
+  setLines('#jobPreferredSkills', req.preferredSkills);
   setLines('#jobMandatory', req.mandatory);
   setLines('#jobEducation', req.education);
   setLines('#jobIndustries', req.industries);
@@ -292,6 +369,11 @@ function showMatchDetail(id) {
   if (!match) return;
   const candidate = candidateFor(match.candidateId), job = jobFor(match.jobId);
   const profile = candidate?.profile || {};
+  const domain = match.domainAnalysis || {};
+  const skillsInfo = match.skillsAnalysis || {};
+  const breakdown = Array.isArray(match.requirementBreakdown) ? match.requirementBreakdown : [];
+  const gaps = match.gaps?.length ? match.gaps : match.weaknesses;
+  const recommendations = match.recommendations?.length ? match.recommendations : (match.recommendation ? [match.recommendation] : []);
   $('#candidateDialogTitle').textContent = `${candidate?.name || 'Candidate'} · ${match.total}% match`;
   $('#dialogCandidateId').value = candidate?.id || '';
   $('#dialogStatus').innerHTML = statusOptions(candidate?.status || 'Hold');
@@ -305,7 +387,11 @@ function showMatchDetail(id) {
   const dimensions = (match.dimensions || []).map(item => `<div class="riq-report-dim"><span>${escapeHtml(item.name)} <small>${Number(item.weight) || 0}% weight</small></span><div class="riq-bar"><i style="width:${Math.max(0, Math.min(100, Number(item.score) || 0))}%"></i></div><strong>${Number(item.score) || 0}%</strong></div>`).join('');
   const mandatory = (match.mandatoryRequirements || []).map(item => `<p><strong>${item.met ? '✓ Met' : 'Review'}:</strong> ${escapeHtml(item.requirement)} <span class="riq-report-evidence">${escapeHtml(item.evidence)}</span></p>`).join('') || '<p>No mandatory requirements listed.</p>';
   const bullets = items => items?.length ? `<ul>${items.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : '<p>Not mentioned in the CV/JD evidence.</p>';
-  previous.innerHTML = `<section class="riq-report"><div><strong>${escapeHtml(job?.title || 'Archived job')}</strong><div class="riq-report-evidence">${escapeHtml(match.category)} · AI supported screening for recruiter review</div></div><div class="riq-report-head"><div class="riq-donut" style="--score:${Math.max(0, Math.min(100, Number(match.total) || 0))}"><span>${Number(match.total) || 0}%</span></div><div><strong>Overall JD match</strong><p>${escapeHtml(match.recommendation || 'Review the source evidence with the candidate.')}</p></div></div><div class="riq-facts">${fact('Candidate location', profile.location)}${fact('Total experience', profile.totalExperience)}${fact('JD relevant experience', match.relevantExperience || profile.relevantExperience)}${fact('Education', (profile.education || []).join(', '))}${fact('Education match', match.educationMatch)}${fact('Industry match', match.industryMatch)}</div><div><h3>Match by JD area</h3>${dimensions}</div><div class="riq-report-cols"><article class="riq-report-box"><h3>Strengths</h3>${bullets(match.strengths)}</article><article class="riq-report-box"><h3>Gaps / weaknesses</h3>${bullets(match.weaknesses)}<p><strong>Missing skills:</strong> ${escapeHtml((match.missingSkills || []).join(', ') || 'None identified')}</p></article></div><article class="riq-report-box"><h3>Mandatory JD requirements</h3>${mandatory}</article><article class="riq-report-box"><h3>Evidence by scoring area</h3>${(match.dimensions || []).map(item => `<p><strong>${escapeHtml(item.name)} (${Number(item.score) || 0}%):</strong> <span class="riq-report-evidence">${escapeHtml(item.evidence)}</span></p>`).join('')}</article><article class="riq-report-box"><h3>Suggested interview verification</h3>${bullets(match.verifyInInterview)}</article></section>`;
+  const breakdownHtml = breakdown.length ? `<article class="riq-report-box"><h3>Evidence-based requirement breakdown</h3>${breakdown.map(item => `<div style="margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid #e4edf2"><strong>${escapeHtml(item.requirement)}</strong> · <span>${escapeHtml(item.matchLevel)}</span>${item.relevantYears && item.relevantYears !== 'UNKNOWN' ? ` · <small>${escapeHtml(item.relevantYears)}</small>` : ''}<div class="riq-report-evidence"><strong>CV evidence:</strong> ${escapeHtml(item.cvEvidence)}</div>${item.missingInfo && item.missingInfo !== 'None' ? `<div class="riq-report-evidence"><strong>Missing:</strong> ${escapeHtml(item.missingInfo)}</div>` : ''}<div class="riq-report-evidence"><strong>Reason:</strong> ${escapeHtml(item.reason)}</div></div>`).join('')}</article>` : '';
+  const domainHtml = `<article class="riq-report-box"><h3>Domain experience accuracy</h3><p><strong>Previous industries:</strong> ${escapeHtml((domain.previousIndustries || profile.industries || []).join(', ') || 'UNKNOWN')}</p><p><strong>Total relevant domain experience:</strong> ${escapeHtml(domain.totalRelevantDomainExperience || 'UNKNOWN')}</p><p><strong>Transferable experience:</strong> ${escapeHtml(domain.transferableExperience || 'UNKNOWN')}</p><p><strong>Missing domain requirements:</strong> ${escapeHtml((domain.missingDomainRequirements || []).join(', ') || 'None identified')}</p>${(domain.companyDomains || []).length ? `<div><strong>Company &amp; domain evidence:</strong><ul>${domain.companyDomains.map(cd => `<li><strong>${escapeHtml(cd.company)}</strong>: ${escapeHtml(cd.domain)} — <span class="riq-report-evidence">${escapeHtml(cd.evidence)}</span></li>`).join('')}</ul></div>` : ''}</article>`;
+  const skillsHtml = (skillsInfo.mandatoryMatched?.length || skillsInfo.mandatoryMissing?.length || skillsInfo.preferredMatched?.length || skillsInfo.preferredMissing?.length || skillsInfo.keywordOnlyMentions?.length || skillsInfo.practicalSkills?.length) ? `<article class="riq-report-box"><h3>Skills verification (practical vs keyword-only)</h3>${skillsInfo.mandatoryMatched?.length ? `<p><strong>Required skills matched:</strong> ${escapeHtml(skillsInfo.mandatoryMatched.join(', '))}</p>` : ''}${skillsInfo.mandatoryMissing?.length ? `<p><strong>Required skills missing:</strong> ${escapeHtml(skillsInfo.mandatoryMissing.join(', '))}</p>` : ''}${skillsInfo.preferredMatched?.length ? `<p><strong>Preferred skills matched:</strong> ${escapeHtml(skillsInfo.preferredMatched.join(', '))}</p>` : ''}${skillsInfo.preferredMissing?.length ? `<p><strong>Preferred skills missing:</strong> ${escapeHtml(skillsInfo.preferredMissing.join(', '))}</p>` : ''}${skillsInfo.practicalSkills?.length ? `<p><strong>Practical evidence:</strong> ${skillsInfo.practicalSkills.map(s => `${escapeHtml(s.skill)} (${escapeHtml(s.evidence)})`).join('; ')}</p>` : ''}${skillsInfo.keywordOnlyMentions?.length ? `<p><strong>Keyword-only mentions (no practical evidence):</strong> ${escapeHtml(skillsInfo.keywordOnlyMentions.join(', '))}</p>` : ''}</article>` : '';
+  const experienceGapHtml = `<article class="riq-report-box"><h3>Experience gap</h3><p>${escapeHtml(match.experienceGap || 'Not Mentioned')}</p></article>`;
+  previous.innerHTML = `<section class="riq-report"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><div><strong>${escapeHtml(job?.title || 'Archived job')}</strong><div class="riq-report-evidence">${escapeHtml(match.category)} · AI supported screening for recruiter review</div></div><button type="button" class="secondary-button" data-rerun-match="${escapeHtml(match.id)}">Re-run AI evaluation</button></div><div class="riq-report-head"><div class="riq-donut" style="--score:${Math.max(0, Math.min(100, Number(match.total) || 0))}"><span>${Number(match.total) || 0}%</span></div><div><strong>Overall JD match</strong><p>${escapeHtml(match.recommendation || 'Review the source evidence with the candidate.')}</p></div></div><div class="riq-facts">${fact('Candidate location', profile.location)}${fact('Total experience', profile.totalExperience)}${fact('JD relevant experience', match.relevantExperience || profile.relevantExperience)}${fact('Location & availability', match.locationAvailabilityMatch || profile.noticePeriod)}${fact('CTC compatibility', match.ctcMatch || [profile.currentCtc, profile.expectedCtc].filter(Boolean).join(' → '))}${fact('Education match', match.educationMatch)}</div><div><h3>Match by JD area</h3>${dimensions}</div><div class="riq-report-cols"><article class="riq-report-box"><h3>Strengths</h3>${bullets(match.strengths)}</article><article class="riq-report-box"><h3>Gaps &amp; missing requirements</h3>${bullets(gaps)}<p><strong>Missing skills:</strong> ${escapeHtml((match.missingSkills || []).join(', ') || 'None identified')}</p></article></div>${experienceGapHtml}${domainHtml}${skillsHtml}${breakdownHtml}<article class="riq-report-box"><h3>Mandatory JD requirements</h3>${mandatory}</article><article class="riq-report-box"><h3>Evidence by scoring area</h3>${(match.dimensions || []).map(item => `<p><strong>${escapeHtml(item.name)} (${Number(item.score) || 0}%):</strong> <span class="riq-report-evidence">${escapeHtml(item.evidence)}</span></p>`).join('')}</article><article class="riq-report-box"><h3>Recruiter recommendations &amp; interview verification</h3>${bullets(recommendations)}${match.verifyInInterview?.length ? `<h4>Verify in interview</h4>${bullets(match.verifyInInterview)}` : ''}</article></section>`;
   $('#candidateDialog').showModal();
 }
 function showCandidateProfile(id) {
@@ -366,6 +452,17 @@ async function openMatchModal(candidateId) {
 
 function init() {
   fillWeights();
+  $('#matchScope').addEventListener('change', event => {
+    $('.riq-existing-candidates').classList.toggle('select-mode', event.target.value === 'selected');
+    $('#runSelectedMatch').textContent = event.target.value === 'all' ? 'Match all candidates with Gemini' : 'Match selected candidates with Gemini';
+  });
+  $('#selectAllCvCandidates').addEventListener('change', event => {
+    $$('[data-select-candidate]:not(:disabled)').forEach(input => { input.checked = event.target.checked; });
+  });
+  document.body.addEventListener('click', event => {
+    const button = event.target.closest('[data-view-cv]');
+    if (button) showCandidateCv(button.dataset.viewCv);
+  });
   $('#candidateStatusFilter').innerHTML = `<option value="">All statuses</option>${STATUSES.map(status => `<option>${escapeHtml(status)}</option>`).join('')}`;
   $('#dialogStatus').innerHTML = statusOptions('Hold');
   $$('.riq-tabs [role=tab]').forEach(button => button.addEventListener('click', () => choosePage(button.dataset.page)));
@@ -392,18 +489,78 @@ function init() {
     if (clear) { selectedForDelete[clear.dataset.bulkClear].clear(); syncBulkActions(); }
   });
   $('#refreshButton').addEventListener('click', () => refresh().catch(error => alert(error.message)));
+  $('#matchJobChoice').addEventListener('change', event => {
+    $('#matchJobFilter').value = event.target.value;
+    activeResultCandidateIds = null;
+    renderMatches();
+  });
+  $('#runSelectedMatch').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const jobId = $('#matchJobChoice').value;
+    const matchAll = $('#matchScope').value === 'all';
+    const selectedIds = new Set($$('[data-select-candidate]:checked').map(input => input.dataset.selectCandidate));
+    const candidates = state.candidates.filter(candidate => candidate.hasCv && (matchAll || selectedIds.has(candidate.id)));
+    if (!jobId) return setMessage('#matchRunMessage', 'Save or select an active job description first.', true);
+    if (!matchAll && !selectedIds.size) return setMessage('#matchRunMessage', 'Select at least one candidate CV.', true);
+    if (!candidates.length) return setMessage('#matchRunMessage', 'No selected candidates have readable saved CVs.', true);
+    button.disabled = true;
+    activeResultCandidateIds = new Set(candidates.map(candidate => candidate.id));
+    $('#matchJobFilter').value = jobId;
+    renderMatches();
+    try {
+      const ai = await api('/ai-status');
+      if (!ai.configured) throw new Error('Gemini AI is not connected. Add GEMINI_API_KEY on the server or configure a Gemini key in AI Settings.');
+      if (ai.provider !== 'gemini') throw new Error(`RecruitIQ requires Gemini. The configured provider is ${ai.provider}; select Gemini in AI Settings.`);
+      let completed = 0, failed = 0;
+      const failures = [];
+      for (let index = 0; index < candidates.length; index++) {
+        const candidate = candidates[index];
+        setMessage('#matchRunMessage', `Gemini is matching ${candidate.name} (${index + 1} of ${candidates.length})…`);
+        try {
+          for (let attempt = 0; ; attempt++) {
+            try {
+              await api(`/jobs/${encodeURIComponent(jobId)}/match/${encodeURIComponent(candidate.id)}`, { method: 'POST', body: '{}' });
+              break;
+            } catch (error) {
+              const throttled = /rate limit|too many ai requests/i.test(error.message) && !/quota exhausted/i.test(error.message);
+              if (!throttled || attempt > 0) throw error;
+              setMessage('#matchRunMessage', 'Gemini rate limit reached. Waiting one minute, then retrying this CV…');
+              await new Promise(resolve => setTimeout(resolve, 61000));
+            }
+          }
+          completed++;
+        } catch (error) {
+          failed++;
+          failures.push(`${candidate.name}: ${error.message}`);
+        }
+        if (index < candidates.length - 1) await new Promise(resolve => setTimeout(resolve, 1600));
+      }
+      await refresh();
+      $('#matchJobFilter').value = jobId;
+      $('#matchJobChoice').value = jobId;
+      renderMatches();
+      setMessage('#matchRunMessage', `Completed ${completed} of ${candidates.length} CV matches${failed ? `. ${failures.slice(0, 3).join('; ')}` : ''}.`);
+    } catch (error) {
+      setMessage('#matchRunMessage', error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
   $('#jobForm').addEventListener('submit', async event => {
     event.preventDefault();
     const button = event.submitter || event.target.querySelector('button[type=submit]');
     button.disabled = true;
     try {
       const body = { title: $('#jobTitle').value.trim(), description: $('#jobDescription').value.trim(), requirements: currentRequirements() };
-      await api(editingJobId ? `/jobs/${encodeURIComponent(editingJobId)}` : '/jobs', { method: editingJobId ? 'PUT' : 'POST', body: JSON.stringify(body) });
-      setMessage('#jobMessage', editingJobId ? 'Job updated.' : 'Job saved.');
+      const job = await saveJobRecord(body);
       editingJobId = '';
       event.target.reset();
+      $('#saveJobButton').textContent = 'Save JD and continue to CVs';
       fillWeights();
       await refresh();
+      $('#uploadJob').value = job.id;
+      setMessage('#jobMessage', 'JD saved. Add CVs, then select candidates and run Gemini matching.');
+      await choosePage('uploads');
     } catch (error) { setMessage('#jobMessage', error.message, true); }
     finally { button.disabled = false; }
   });
@@ -415,6 +572,7 @@ function init() {
       const req = extracted.requirements || {};
       $('#minExperience').value = req.minExperience || '';
       setLines('#jobSkills', req.skills); setLines('#jobMandatory', req.mandatory); setLines('#jobEducation', req.education);
+      setLines('#jobPreferredSkills', req.preferredSkills);
       setLines('#jobIndustries', req.industries); setLines('#jobResponsibilities', req.responsibilities);
       setLines('#jobTools', [...(req.tools || []), ...(req.certifications || [])]); fillWeights(req.weights);
       setMessage('#jobMessage', 'Review and edit extracted requirements before saving.');
@@ -424,13 +582,26 @@ function init() {
   $('#jobFile').addEventListener('change', async event => {
     const file = event.target.files?.[0];
     if (!file) return;
+    if (!$('#jobTitle').value.trim()) $('#jobTitle').value = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
     if (file.size > 10 * 1024 * 1024) { setMessage('#jobMessage', 'Job-description file must be 10 MB or smaller.', true); event.target.value = ''; return; }
-    setMessage('#jobMessage', 'Reading job description…');
+    const saveButton = $('#saveJobButton');
+    saveButton.disabled = true;
+    setMessage('#jobMessage', 'Reading and saving the job description...');
     try {
       const description = await api('/jobs/read-document', { method: 'POST', body: JSON.stringify({ name: file.name, data: await encodeFile(file) }) });
       $('#jobDescription').value = description.description;
-      setMessage('#jobMessage', `Loaded ${file.name}. Review the text and use AI extraction if desired.`);
-    } catch (error) { setMessage('#jobMessage', error.message, true); }
+      const body = { title: $('#jobTitle').value.trim(), description: description.description, requirements: currentRequirements() };
+      const job = await saveJobRecord(body);
+      editingJobId = job.id;
+      $('#saveJobButton').textContent = 'Update JD and continue to CVs';
+      await refresh();
+      $('#uploadJob').value = job.id;
+      setMessage('#jobMessage', `JD saved to the database as "${job.title}". Review or edit it, then click Update JD and continue to CVs.`);
+    } catch (error) {
+      setMessage('#jobMessage', `${error.message} The JD text stays in the form; click Save JD and continue to CVs to retry saving.`, true);
+    } finally {
+      saveButton.disabled = false;
+    }
   });
   $('#jobList').addEventListener('click', async event => {
     const edit = event.target.closest('[data-edit-job]'), toggle = event.target.closest('[data-toggle-job]');
@@ -453,10 +624,18 @@ function init() {
     const button = $('#uploadButton'); button.disabled = true; setMessage('#uploadMessage', 'Preparing files…');
     try {
       const encoded = await Promise.all(files.map(async file => ({ name: file.name, data: await encodeFile(file) })));
-      const rows = await api('/uploads', { method: 'POST', body: JSON.stringify({ jobId, files: encoded }) });
-      setMessage('#uploadMessage', `Queued ${rows.length} file(s). Processing status will update automatically.`);
+      const rows = await api('/uploads', { method: 'POST', body: JSON.stringify({ ...(jobId ? { jobId } : {}), files: encoded }) });
+      setMessage('#uploadMessage', jobId
+        ? `Queued ${rows.length} file(s). Processing status will update automatically.`
+        : `Queued ${rows.length} file(s). They will be saved to your candidate database and can be matched after you add a JD.`);
       event.target.reset();
       await refresh();
+      if (jobId) {
+        choosePage('matches');
+        $('#matchJobFilter').value = jobId;
+        $('#matchJobChoice').value = jobId;
+        renderMatches();
+      }
     } catch (error) { setMessage('#uploadMessage', error.message, true); }
     finally { button.disabled = false; }
   });
@@ -503,7 +682,7 @@ function init() {
       if (!jobId) return alert('Select an active job opening.');
       rematch.disabled = true;
       api(`/jobs/${encodeURIComponent(jobId)}/match/${encodeURIComponent(rematch.dataset.rematchCandidate)}`, { method: 'POST', body: '{}' })
-        .then(async () => { await refresh(); choosePage('matches'); $('#matchJobFilter').value = jobId; renderMatches(); })
+        .then(async () => { await refresh(); choosePage('matches'); $('#matchJobFilter').value = jobId; $('#matchJobChoice').value = jobId; renderMatches(); })
         .catch(error => {
           if (error.message.includes('CV text')) {
             openMatchModal(rematch.dataset.rematchCandidate);
@@ -545,6 +724,7 @@ function init() {
       await refresh();
       choosePage('matches');
       $('#matchJobFilter').value = jobId;
+      $('#matchJobChoice').value = jobId;
       renderMatches();
     } catch (error) {
       msg.textContent = error.message;
@@ -574,6 +754,22 @@ function init() {
   });
   $('#compareButton').addEventListener('click', renderCompare);
   $('#matchList').addEventListener('click', event => { const button = event.target.closest('[data-match-detail]'); if (button) showMatchDetail(button.dataset.matchDetail); });
+  $('#candidateDialog').addEventListener('click', async event => {
+    const button = event.target.closest('[data-rerun-match]');
+    if (!button) return;
+    const matchId = button.dataset.rerunMatch;
+    button.disabled = true;
+    button.textContent = 'Re-evaluating…';
+    try {
+      const res = await api(`/matches/${encodeURIComponent(matchId)}/rerun`, { method: 'POST' });
+      await refresh();
+      if (res?.match?.id) showMatchDetail(res.match.id);
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = 'Re-run AI evaluation';
+      alert(error.message);
+    }
+  });
   $('#shortlistList').addEventListener('click', event => { const button = event.target.closest('[data-edit-candidate]'); if (button) openCandidateDialog(button.dataset.editCandidate); });
   $('#exportButton').addEventListener('click', () => {
     const jobId = $('#exportJob').value;
@@ -591,6 +787,10 @@ function init() {
   setInterval(() => {
     if (!document.hidden && state.processing.some(item => ['queued', 'processing'].includes(item.status))) refresh().catch(() => {});
   }, 2500);
-  api('/ai-status').then(data => { $('#aiConfig').textContent = data.configured ? `AI provider available: ${data.provider}${data.model ? ` · ${data.model}` : ''}.` : 'AI provider is not configured. Set GEMINI_API_KEY / AI_API_KEY server-side or configure the provider in encrypted Settings.'; }).catch(() => {});
+  api('/ai-status').then(data => {
+    const note = data.configured && data.provider === 'gemini' ? `Gemini AI connected${data.model ? ` · ${data.model}` : ''}.` : data.configured ? `AI is configured for ${data.provider}; select Gemini in Settings to match CVs with Gemini.` : 'Gemini is not connected. Add GEMINI_API_KEY on the server or configure an AI key in Settings.';
+    $('#simpleAiStatus').textContent = note;
+    if ($('#aiConfig')) $('#aiConfig').textContent = note;
+  }).catch(() => { $('#simpleAiStatus').textContent = 'Could not check the AI connection.'; });
 }
 init();

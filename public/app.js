@@ -607,7 +607,9 @@ async function saveClient(id) {
   // Moving to a closed stage clears reminders on the server; otherwise keep the picked date
   const result = id ? await api('/clients/' + id, 'PUT', body) : await api('/clients', 'POST', body);
   if (result.error) return toast(result.error);
-  closeModal(); await refresh(); toast('Saved'); render();
+  closeModal();
+  if (!id) { $('#search').value = ''; page = 'clients'; location.hash = 'clients'; }
+  await refresh(); toast('Saved'); render();
 }
 async function delClient(id) {
   if (!confirm('Delete this client permanently?')) return;

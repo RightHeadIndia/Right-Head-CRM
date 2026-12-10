@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { dateKey } = require('../lib/talent-mis');
+const healthCheckData = require('../public/health-check-data');
 
 const PASSWORD = 'test-password-123456';
 const CRM_PASSWORD = 'crm-login-password-123456';
@@ -72,6 +73,33 @@ test('wrong password is refused, right password signs in', async () => {
   assert.match((await call('GET', '/index.html')).text, /id="view"/);
   assert.equal((await call('GET', '/api/candidates')).status, 401);
   assert.equal((await call('GET', '/talent.html')).headers.get('location'), '/login.html?product=talent&next=%2Ftalent.html');
+});
+
+test('HR Health Check requires all 70 ratings, keeps business impact unscored, and protects consultant editing', async () => {
+  const login = await call('POST', '/api/auth/login', { product: 'crm', email: 'contact@righthead.in', password: CRM_PASSWORD }, { nocookie: true });
+  cookie = login.headers.get('set-cookie').split(';')[0];
+  const answers = Object.fromEntries(healthCheckData.sections.flatMap(([, questions], section) => questions.map((_, question) => [`${section}-${question}`, 1])));
+  const businessImpact = Object.fromEntries(healthCheckData.businessImpactQuestions.map((_, index) => [index, ['Yes', 'No', 'Not Sure'][index % 3]]));
+  const payload = { company: 'Health Check API', industry: 'Services', employees: '51–200', contact: 'Test Contact', email: 'health@example.test', answers, businessImpact, scores: [10, 5, 8, 6, 8, 6, 8, 5, 6, 8], overall: 70 };
+  const incomplete = { ...payload, answers: { ...answers } }; delete incomplete.answers['9-7'];
+  assert.equal((await call('POST', '/api/health-assessments', incomplete, { nocookie: true })).status, 400);
+  const submitted = await call('POST', '/api/health-assessments', payload, { nocookie: true });
+  assert.equal(submitted.status, 200);
+  assert.equal(submitted.json.overall, 70);
+  assert.equal(submitted.json.maximumScore, 350);
+  assert.equal(submitted.json.status, 'Immediate Attention Recommended');
+  assert.equal(submitted.json.sections.length, 10);
+  assert.equal(submitted.json.businessImpactQuestions.length, 7);
+  assert.equal(submitted.json.businessImpactQuestions[0].answer, 'Yes');
+  const unauthorized = await call('GET', '/api/health-assessments', undefined, { nocookie: true });
+  assert.equal(unauthorized.status, 401);
+  const fields = Object.fromEntries(healthCheckData.consultantFields.map((_, index) => [index, `Consultant note ${index + 1}`]));
+  const updated = await call('PATCH', `/api/health-assessments/${submitted.json.id}`, { consultantObservations: fields });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.json.consultantObservations[8], 'Consultant note 9');
+  const reports = await call('GET', '/api/health-assessments');
+  assert.equal(reports.status, 200);
+  assert.ok(reports.json.some(record => record.id === submitted.json.id));
 });
 
 test('candidate pipeline supports validation, updates, and deletion', async () => {
@@ -403,19 +431,18 @@ test('RecruitIQ jobs, central candidate records, processing states, and exports 
   for (let attempt = 0; attempt < 30; attempt++) {
     processing = await call('GET', '/api/recruit-iq/uploads');
     const item = processing.json.find(row => row.id === uploads.json[0].id);
-    if (item?.status === 'failed') break;
+    if (item?.status === 'processed' || item?.status === 'failed') break;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-  const failed = processing.json.find(row => row.id === uploads.json[0].id);
-  assert.equal(failed.status, 'failed');
-  assert.match(failed.error, /AI is not set up/);
-  const retry = await call('POST', `/api/recruit-iq/uploads/${failed.id}/retry`, {});
-  assert.equal(retry.status, 202);
-  assert.equal(Object.hasOwn(retry.json, 'fileData'), false);
+  const processed = processing.json.find(row => row.id === uploads.json[0].id);
+  assert.equal(processed.status, 'processed');
+  assert.ok(processed.candidateId);
+  assert.equal(processed.matchId, '');
 
   const overview = await call('GET', '/api/recruit-iq');
   assert.equal(overview.json.dashboard.totalJobs, 1);
-  assert.equal(overview.json.dashboard.failedProcessing, 1);
+  assert.equal(overview.json.dashboard.processedCVs, 1);
+  assert.equal(overview.json.dashboard.failedProcessing, 0);
   assert.equal(Object.hasOwn(overview.json.processing[0], 'fileData'), false);
   const exportResult = await fetch(`${base}/api/recruit-iq/export.xlsx`, { headers: { cookie } });
   assert.equal(exportResult.status, 200);

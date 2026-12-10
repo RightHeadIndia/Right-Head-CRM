@@ -9,10 +9,18 @@ const { backup: sqliteBackup } = require('node:sqlite');
 const { openDatabase: openSQLiteDatabase, readDatabase: readSQLiteDatabase, writeDatabase: writeSQLiteDatabase, readRecord: readSQLiteRecord, updateRecords: updateSQLiteRecords } = require('./lib/database');
 const { openDatabase: openPostgresDatabase, readDatabase: readPostgresDatabase, readFreshDatabase: readFreshPostgresDatabase, writeDatabase: writePostgresDatabase, readRecord: readPostgresRecord, updateRecords: updatePostgresRecords, flush: flushPostgres, closeDatabase, tryAdvisoryLock } = require('./lib/database-postgres');
 const { waitForPostgresWrites } = require('./lib/postgres-response-barrier');
+const { mergeDatabaseViews } = require('./lib/database-merge');
 const { importWorkbook: importHistoricalWorkbook, rebuildWorkbook: rebuildHistoricalWorkbook, dateOnly } = require('./lib/talent-history-import');
 const { buildRecruitmentMisReport, buildRecruitmentTracker, filtersFrom: talentMisFiltersFrom, dateKey: talentMisDateKey, calendarWeeks } = require('./lib/talent-mis');
+const HEALTH_CHECK_DATA = require('./public/health-check-data');
 
 const PORT = process.env.PORT || 3000;
+function normalizePostgresUrl(value, key) {
+  const raw = String(value || '').trim();
+  const normalized = raw.replace(/\\+$/, '');
+  if (normalized !== raw) console.warn(`${key} ended with a stray backslash; removed it before connecting.`);
+  return normalized;
+}
 const APP_PASSWORD = process.env.APP_PASSWORD || '';
 if (!APP_PASSWORD) throw new Error('Set APP_PASSWORD before starting the CRM.');
 if (APP_PASSWORD.length < 12) throw new Error('APP_PASSWORD must be at least 12 characters long.');
@@ -30,8 +38,9 @@ async function startCRM() {
 // Production uses Neon for CRM and Supabase for Talent Acquisition. When
 // TALENT_ONLY_MODE=1, an unavailable Neon database pauses CRM routes while
 // keeping Talent Acquisition online against its independent Supabase database.
-let usingPostgres = Boolean(process.env.DATABASE_URL);
-const talentPostgresUrl = process.env.SUPABASE_DB_URL;
+const crmPostgresUrl = normalizePostgresUrl(process.env.DATABASE_URL, 'DATABASE_URL');
+let usingPostgres = Boolean(crmPostgresUrl);
+const talentPostgresUrl = normalizePostgresUrl(process.env.SUPABASE_DB_URL, 'SUPABASE_DB_URL');
 const DB_FILE = process.env.CRM_DB_FILE || path.join(__dirname, 'data', 'crm.sqlite');
 const LEGACY_DB_FILE = path.join(__dirname, 'data', 'db.json');
 const talentDatabase = talentPostgresUrl ? await openPostgresDatabase(talentPostgresUrl) : null;
@@ -47,7 +56,7 @@ if (talentOnlyMode && !talentDatabase) throw new Error('TALENT_ONLY_MODE require
 let crmUnavailable = false;
 let database;
 if (usingPostgres) {
-  try { database = await openPostgresDatabase(process.env.DATABASE_URL); }
+  try { database = await openPostgresDatabase(crmPostgresUrl); }
   catch (error) {
     if (!talentOnlyMode || !talentDatabase) {
       if (talentDatabase) await closeDatabase(talentDatabase).catch(() => {});
@@ -295,7 +304,7 @@ app.use((req, res, next) => {
 
   if (req.path === '/') return res.sendFile(path.join(__dirname, 'public', 'portal.html'));
   const isPublic =
-    ['/login.html', '/login.js', '/login.css', '/portal.html', '/portal.css', '/theme.js', '/health-check.html', '/Right head Logo.png', '/logo.png'].includes(decodedPath) ||
+    ['/login.html', '/login.js', '/login.css', '/portal.html', '/portal.css', '/theme.js', '/health-check.html', '/health-check-data.js', '/Right head Logo.png', '/logo.png'].includes(decodedPath) ||
     ['/Right head Logo.png', '/logo.png'].includes(req.path) ||
     /\.(png|jpg|jpeg|svg|ico|webp|gif)$/i.test(decodedPath) ||
     decodedPath.startsWith('/vendor/');
@@ -335,9 +344,7 @@ const load = collections => {
   const talentCollections = requested.filter(name => TA_COLLECTIONS.has(name));
   const crmData = readDatabase(database, crmCollections);
   const talentData = readPostgresDatabase(talentDatabase, talentCollections);
-  const merged = { ...talentData, ...crmData };
-  Object.defineProperty(merged, '__versions', { value: new Map([...crmData.__versions, ...talentData.__versions]) });
-  return merged;
+  return mergeDatabaseViews(crmData, talentData, TA_COLLECTIONS);
 };
 const loadFresh = async collections => {
   if (!usingPostgres && !talentDatabase) return load(collections);
@@ -347,9 +354,7 @@ const loadFresh = async collections => {
   const talentCollections = requested.filter(name => TA_COLLECTIONS.has(name));
   const crmRead = usingPostgres ? readFreshPostgresDatabase(database, crmCollections) : Promise.resolve(readDatabase(database, crmCollections));
   const [crmData, talentData] = await Promise.all([crmRead, readFreshPostgresDatabase(talentDatabase, talentCollections)]);
-  const merged = { ...talentData, ...crmData };
-  Object.defineProperty(merged, '__versions', { value: new Map([...crmData.__versions, ...talentData.__versions]) });
-  return merged;
+  return mergeDatabaseViews(crmData, talentData, TA_COLLECTIONS);
 };
 const save = db => {
   if (!talentDatabase) return writeDatabase(database, db);
@@ -369,62 +374,78 @@ function escapeHtml(value) { return safeText(value, 10000).replace(/[&<>"']/g, c
 
 app.post('/api/health-assessments', asyncRoute(async (req, res) => {
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
-  const window = healthSubmissionWindows.get(ip) || { count: 0, until: Date.now() + 60 * 60 * 1000 };
-  if (window.until <= Date.now()) { window.count = 0; window.until = Date.now() + 60 * 60 * 1000; }
-  if (window.count >= 10) return res.status(429).json({ error: 'Too many assessments were submitted from this connection. Please try again later.' });
-
-  const b = req.body || {};
-  const company = safeText(b.company, 200), contact = safeText(b.contact, 200), email = safeText(b.email, 254);
-  const sections = ['Recruitment & Talent Acquisition', 'Onboarding', 'Performance Management', 'Learning & Development', 'Employee Engagement & Culture', 'Leadership Capability', 'HR Policies & Compliance', 'Compensation & Benefits', 'HR Systems & Processes', 'Strategic HR', 'Business Impact Assessment'];
-  const questionCounts = [4, 3, 4, 3, 4, 4, 4, 3, 4, 4, 4];
-  const scores = Array.isArray(b.scores) ? b.scores.map(Number) : [];
+  const rate = healthSubmissionWindows.get(ip) || { count: 0, until: Date.now() + 60 * 60 * 1000 };
+  if (rate.until <= Date.now()) { rate.count = 0; rate.until = Date.now() + 60 * 60 * 1000; }
+  if (rate.count >= 10) return res.status(429).json({ error: 'Too many assessments were submitted from this connection. Please try again later.' });
+  const b = req.body || {}, company = safeText(b.company, 200), contact = safeText(b.contact, 200), email = safeText(b.email, 254);
+  const sections = HEALTH_CHECK_DATA.sections.map(([name, questions]) => ({ name, questions }));
   const answers = b.answers && typeof b.answers === 'object' && !Array.isArray(b.answers) ? b.answers : {};
-  const answerValues = Object.values(answers).map(Number);
-  if (!company || !contact || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || scores.length !== sections.length || scores.some(score => !Number.isInteger(score) || score < 0 || score > 100) || answerValues.length !== 41 || answerValues.some(value => !Number.isInteger(value) || value < 1 || value > 5)) {
-    return res.status(400).json({ error: 'Please complete all assessment questions and provide valid company contact details.' });
+  const expectedKeys = sections.flatMap((section, s) => section.questions.map((_, q) => `${s}-${q}`));
+  if (!company || !safeText(b.industry, 200) || !safeText(b.employees, 50) || !contact || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || Object.keys(answers).length !== 70 || expectedKeys.some(key => !Number.isInteger(Number(answers[key])) || Number(answers[key]) < 1 || Number(answers[key]) > 5)) {
+    return res.status(400).json({ error: 'Complete the required company details and all 70 HR maturity questions using a rating from 1 to 5.' });
   }
-  const calculatedScores = questionCounts.map((count, sectionIndex) => {
-    const sectionAnswers = Array.from({ length: count }, (_, questionIndex) => Number(answers[`${sectionIndex}-${questionIndex}`]));
-    return sectionAnswers.some(value => value < 1 || value > 5) ? -1 : Math.round(sectionAnswers.reduce((sum, value) => sum + value, 0) / (count * 5) * 100);
-  });
-  if (Object.keys(answers).length !== 41 || calculatedScores.some((score, index) => score !== scores[index])) return res.status(400).json({ error: 'Assessment answers and section scores did not match.' });
-  const overall = Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length);
+  const businessImpact = b.businessImpact && typeof b.businessImpact === 'object' && !Array.isArray(b.businessImpact) ? b.businessImpact : {};
+  if (Object.keys(businessImpact).length !== 7 || HEALTH_CHECK_DATA.businessImpactQuestions.some((_, index) => !HEALTH_CHECK_DATA.businessImpactOptions.includes(businessImpact[index]))) return res.status(400).json({ error: 'Answer all 7 Business Impact Assessment questions with Yes, No, or Not Sure.' });
+  const scores = sections.map((section, s) => section.questions.reduce((sum, _, q) => sum + Number(answers[`${s}-${q}`]), 0));
+  if (Array.isArray(b.scores) && (b.scores.length !== 10 || b.scores.some((score, index) => Number(score) !== scores[index]))) return res.status(400).json({ error: 'Section scores did not match the submitted answers.' });
+  const overall = scores.reduce((sum, score) => sum + score, 0);
   if (Number(b.overall) !== overall) return res.status(400).json({ error: 'Assessment score did not match the submitted answers.' });
-  const status = overall >= 80 ? 'Mature HR Function' : overall >= 65 ? 'Strong Foundation' : overall >= 50 ? 'Developing HR Function' : 'Priority Attention';
-  const summary = overall >= 80 ? 'Your HR practices show strong maturity across the assessment areas. Focus on optimisation, measurement and future workforce readiness.' : overall >= 65 ? 'Core HR practices are established, with opportunities to improve consistency, leadership capability and strategic impact.' : overall >= 50 ? 'Several HR foundations are in place, but targeted improvements can strengthen employee experience and business support.' : 'Several foundational HR areas need attention. Prioritise people processes, leadership and compliance-related risks.';
-  const id = crypto.randomUUID(), createdAt = now();
-  const recommendations = scores.map((score, index) => ({ area: sections[index], score })).sort((a, b) => a.score - b.score).slice(0, 3).map(item => ({ ...item, recommendation: 'Review current practice, define 2–3 measurable actions, assign an owner and review progress within 30/60/90 days.' }));
+  const maturity = HEALTH_CHECK_DATA.maturityLevels.find(level => overall >= level.min && overall <= level.max);
+  const createdAt = now(), id = crypto.randomUUID();
+  const questionAnswers = sections.flatMap((section, s) => section.questions.map((question, q) => {
+    const rating = Number(answers[`${s}-${q}`]);
+    return { section: section.name, question, rating, ratingLabel: HEALTH_CHECK_DATA.ratingOptions.find(option => option.value === rating).label };
+  }));
   const record = {
     id, createdAt, company, contact, email, phone: safeText(b.phone, 50), industry: safeText(b.industry, 200),
-    employees: safeText(b.employees, 50), locations: safeText(b.locations, 500), hrTeamSize: safeText(b.hrteam, 20),
-    answers, sections: sections.map((name, index) => ({ name, score: scores[index] })), overall,
-    status, summary, recommendations
+    employees: safeText(b.employees, 50), locations: safeText(b.locations, 500), yearsInBusiness: safeText(b.yearsInBusiness, 50),
+    hrTeamSize: safeText(b.hrTeamSize, 50), annualStaffTurnover: safeText(b.annualStaffTurnover, 50), averageHiresPerYear: safeText(b.averageHiresPerYear, 50),
+    answers, questionAnswers,
+    sections: sections.map((section, index) => ({ name: section.name, score: scores[index], maxScore: section.questions.length * 5, percentage: Math.round(scores[index] / (section.questions.length * 5) * 100) })),
+    businessImpact: { ...businessImpact }, businessImpactQuestions: HEALTH_CHECK_DATA.businessImpactQuestions.map((question, index) => ({ question, answer: businessImpact[index] })),
+    overall, maximumScore: 350, status: maturity.title, summary: maturity.description, analysis: null,
+    consultantObservations: Object.fromEntries(HEALTH_CHECK_DATA.consultantFields.map((_, index) => [index, '']))
   };
   const db = load(['settings', 'healthAssessments']);
-  db.healthAssessments.push(record);
-  save(db);
-  window.count++;
-  healthSubmissionWindows.set(ip, window);
-
+  db.healthAssessments.push(record); save(db); await flush(database);
+  rate.count++; healthSubmissionWindows.set(ip, rate);
+  try {
+    record.analysis = await ai.analyzeHealthAssessment({ load: () => load() }, record);
+    save(db); await flush(database);
+  } catch (error) { console.error('Health assessment AI analysis failed:', error.message); }
   let emailSent = false, emailStatus = 'not_configured';
   const smtp = db.settings.smtp || {};
-  const textReport = `HR Health Check — ${company}\nContact: ${contact} <${email}>\nOverall: ${overall}% — ${record.status}\n${record.summary}\n\n${record.sections.map(section => `${section.name}: ${section.score}%`).join('\n')}\n\nPriority areas:\n${recommendations.map(item => `${item.area} (${item.score}%): ${item.recommendation}`).join('\n')}\n\nAssessment ID: ${id}`;
-  const reportRows = record.sections.map(section => `<tr><td style="padding:8px;border-bottom:1px solid #ddd">${escapeHtml(section.name)}</td><td style="padding:8px;border-bottom:1px solid #ddd">${section.score}%</td></tr>`).join('');
-  const report = `<h2>HR Health Check — ${escapeHtml(company)}</h2><p>Contact: ${escapeHtml(contact)} (${escapeHtml(email)})</p><p>Industry: ${escapeHtml(record.industry)} · Employees: ${escapeHtml(record.employees)}</p><p><strong>Overall score: ${overall}% — ${escapeHtml(record.status)}</strong></p><p>${escapeHtml(record.summary)}</p><table style="border-collapse:collapse;width:100%">${reportRows}</table><h3>Priority areas</h3><ol>${recommendations.map(item => `<li>${escapeHtml(item.area)} (${item.score}%): ${escapeHtml(item.recommendation)}</li>`).join('')}</ol><p>Assessment ID: ${id}<br>Submitted: ${createdAt}</p>`;
+  const textReport = `HR Health Check — ${company}\nContact: ${contact} <${email}>\nOverall: ${overall}/350 — ${record.status}\n${record.summary}\n\n${record.sections.map(section => `${section.name}: ${section.score}/${section.maxScore}`).join('\n')}\n\nBusiness Impact Assessment:\n${record.businessImpactQuestions.map(item => `${item.question} ${item.answer}`).join('\n')}\n\nAssessment ID: ${id}`;
+  const reportRows = record.sections.map(section => `<tr><td style="padding:8px;border-bottom:1px solid #ddd">${escapeHtml(section.name)}</td><td style="padding:8px;border-bottom:1px solid #ddd">${section.score}/${section.maxScore}</td></tr>`).join('');
+  const report = `<h2>HR Health Check — ${escapeHtml(company)}</h2><p>Contact: ${escapeHtml(contact)} (${escapeHtml(email)})</p><p>Industry: ${escapeHtml(record.industry)} · Employees: ${escapeHtml(record.employees)}</p><p><strong>Overall score: ${overall}/350 — ${escapeHtml(record.status)}</strong></p><p>${escapeHtml(record.summary)}</p><table style="border-collapse:collapse;width:100%">${reportRows}</table><h3>Business Impact Assessment (separate from score)</h3><ul>${record.businessImpactQuestions.map(item => `<li>${escapeHtml(item.question)} ${escapeHtml(item.answer)}</li>`).join('')}</ul><p>Assessment ID: ${id}<br>Submitted: ${createdAt}</p>`;
   const useGmail = gmailConfigured(), smtpConfigured = Boolean(smtp.host && smtp.user && smtp.pass), resendConfigured = Boolean((process.env.RESEND_API_KEY || '').trim());
   if (useGmail || smtpConfigured || resendConfigured) {
     try {
-      const mail = { to: 'contact@righthead.in', replyTo: email, subject: `HR Health Check: ${company} (${overall}%)`, text: textReport, html: report };
-      if (useGmail) await sendWithGmail(mail);
-      else if (smtpConfigured) await buildTransport(smtp).sendMail({ ...mail, from: smtp.from || smtp.user, replyTo: email });
-      else await sendWithResend(mail);
-      emailSent = true;
-      emailStatus = 'sent';
+      const mail = { to: 'contact@righthead.in', replyTo: email, subject: `HR Health Check: ${company} (${overall}/350)`, text: textReport, html: report };
+      if (useGmail) await sendWithGmail(mail); else if (smtpConfigured) await buildTransport(smtp).sendMail({ ...mail, from: smtp.from || smtp.user, replyTo: email }); else await sendWithResend(mail);
+      emailSent = true; emailStatus = 'sent';
     } catch (error) { emailStatus = 'failed'; console.error('Health assessment email failed:', error.message); }
   }
-  res.json({ ok: true, id, emailSent, emailStatus });
+  res.json({ ...record, ok: true, emailSent, emailStatus });
 }));
 
+app.get('/api/health-assessments', asyncRoute(async (req, res) => {
+  const identity = sessionIdentity(req);
+  if (identity?.product !== 'crm' || identity.role !== 'admin') return res.status(401).json({ error: 'Sign in to the CRM to review consultant assessments.' });
+  const db = await loadFresh(['healthAssessments']);
+  res.set('Cache-Control', 'no-store').json(db.healthAssessments.slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))));
+}));
+
+app.patch('/api/health-assessments/:id', asyncRoute(async (req, res) => {
+  const identity = sessionIdentity(req);
+  if (identity?.product !== 'crm' || identity.role !== 'admin') return res.status(403).json({ error: 'Only authorised RightHead CRM users can edit consultant observations.' });
+  const db = load(['healthAssessments']), record = db.healthAssessments.find(item => item.id === req.params.id);
+  if (!record) return res.status(404).json({ error: 'Assessment not found.' });
+  const submitted = req.body?.consultantObservations;
+  if (!submitted || typeof submitted !== 'object' || Array.isArray(submitted) || HEALTH_CHECK_DATA.consultantFields.some((_, index) => typeof submitted[index] !== 'string')) return res.status(400).json({ error: 'Provide all ten consultant observation fields.' });
+  record.consultantObservations = Object.fromEntries(HEALTH_CHECK_DATA.consultantFields.map((_, index) => [index, safeText(submitted[index], index >= 8 ? 5000 : 1500)]));
+  record.consultantUpdatedAt = now(); save(db); await flush(database); res.json(record);
+}));
 const STAGES = ['new', 'contacted', 'replied', 'onboarded', 'rejected'];
 const CANDIDATE_STAGES = ['Screening', 'Interview', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Blacklisted', 'Withdrawn', 'Dropped'];
 const LEGACY_CANDIDATE_STAGES = { Unspecified: 'Screening', Applied: 'Screening', Hired: 'Joined', Joining: 'Joined' };
@@ -731,7 +752,7 @@ app.get('/api/candidates', asyncRoute(async (req, res) => {
   res.json(visible.slice().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))));
 }));
 
-app.post('/api/candidates', (req, res) => {
+app.post('/api/candidates', asyncRoute(async (req, res) => {
   const db = load();
   const account = recruiterOnly(req, res, db); if (account === false) return;
   const result = cleanCandidateInput(account ? { ...req.body, recruiter: account.name } : req.body);
@@ -748,8 +769,9 @@ app.post('/api/candidates', (req, res) => {
   };
   db.candidates.push(candidate);
   save(db);
+  await flush(database);
   res.json(candidate);
-});
+}));
 
 app.post('/api/candidates/import', asyncRoute(async (req, res) => {
   const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
@@ -1496,7 +1518,7 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
     const details = String(interview.contactDetails || '').trim();
     const supplemental = [interview.email || candidate.email, interview.phone || candidate.phone]
       .map(value => String(value || '').trim()).filter(value => value && !details.toLowerCase().includes(value.toLowerCase()));
-    return [details, ...new Set(supplemental)].filter(Boolean).join(' · ');
+    return [details, ...new Set(supplemental)].filter(Boolean).join(' Â· ');
   };
   const interviewTime = value => {
     const raw = String(value ?? '').trim();
@@ -1554,12 +1576,12 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
   res.send(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
 }));
 
-app.get('/api/clients', (req, res) => {
-  const db = load(['clients']);
+app.get('/api/clients', asyncRoute(async (req, res) => {
+  const db = await loadFresh(['clients']);
   res.json(db.clients);
-});
+}));
 
-app.post('/api/clients', (req, res) => {
+app.post('/api/clients', asyncRoute(async (req, res) => {
   const db = load();
   const raw = req.body || {};
   const result = cleanClientInput(raw);
@@ -1600,9 +1622,10 @@ app.post('/api/clients', (req, res) => {
   db.clients.push(c);
   log(db, c.id, 'created', 'Client record added', { changes: clientAuditChanges(null, clientAuditSnapshot(c)) });
   save(db);
+  await flush(database);
 
   res.json(c);
-});
+}));
 
 app.put('/api/clients/:id', async (req, res, next) => {
   const db = load();
@@ -1781,7 +1804,7 @@ app.get('/api/notifications', (req, res) => {
       id: `task:${task.id}:${task.dueAt}`,
       type: 'task',
       title: dueAt < startToday.getTime() ? 'Task overdue' : 'Task due today',
-      detail: `${task.title || 'Untitled task'}${client ? ` · ${client.name}` : ''}`,
+      detail: `${task.title || 'Untitled task'}${client ? ` Â· ${client.name}` : ''}`,
       at: task.dueAt,
       taskId: task.id
     });
@@ -1801,7 +1824,7 @@ app.get('/api/notifications', (req, res) => {
       id: `reply:${activity.id}`,
       type: 'reply',
       title: 'Client replied',
-      detail: `${client.name || client.company || 'Client'}${activity.note ? ` · ${activity.note}` : ''}`,
+      detail: `${client.name || client.company || 'Client'}${activity.note ? ` Â· ${activity.note}` : ''}`,
       at: activity.at,
       clientId: client.id
     });
@@ -1818,7 +1841,7 @@ app.get('/api/notifications', (req, res) => {
       id: `campaign:${campaign.id}:${campaign.failed || 0}:${reviewCount}:${campaign.status}`,
       type: 'campaign',
       title: 'Campaign needs attention',
-      detail: `${campaign.subject || 'Email campaign'} · ${issues.join(', ')}`,
+      detail: `${campaign.subject || 'Email campaign'} Â· ${issues.join(', ')}`,
       at: campaign.updatedAt || campaign.finishedAt || campaign.at || now()
     });
   }
@@ -3009,7 +3032,7 @@ app.post('/api/mail/test', asyncRoute(async (req, res) => {
   const useGmail = gmailConfigured();
   const resendConfigured = Boolean((process.env.RESEND_API_KEY || '').trim());
 
-  // --- Gmail API test (preferred — free, HTTPS, works on Render) ---
+  // --- Gmail API test (preferred â€” free, HTTPS, works on Render) ---
   if (useGmail) {
     const testTo = (req.body?.to || process.env.GMAIL_FROM || '').trim().replace(/.*<|>/g, '');
     try {

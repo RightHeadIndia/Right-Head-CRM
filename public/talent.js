@@ -508,6 +508,14 @@ async function submitCandidate(event) {
     }
     await api(id ? `/candidates/${encodeURIComponent(id)}` : '/candidates', id ? 'PUT' : 'POST', values);
     $('#candidateDialog').close();
+    if (!id) {
+      $('#search').value = '';
+      $('#filterMonth').value = ''; $('#filterDate').value = ''; $('#filterYear').value = '';
+      $('#recruiterFilter').value = talentSession?.role === 'recruiter' ? talentSession.recruiter?.name || '' : '';
+      $('#stageFilter').value = '';
+      persistDateFilters();
+      activateTrackerTab('pipeline');
+    }
     await loadCandidates();
   } catch (error) {
     $('#formError').textContent = error.message;
