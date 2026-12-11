@@ -134,7 +134,7 @@ app.use((req, res, next) => {
 // Ensure queued PostgreSQL writes have committed before a response is sent.
 app.use((req, res, next) => {
   if (!usingPostgres) return next();
-  waitForPostgresWrites(res, () => flush(database));
+  waitForPostgresWrites(req, res, () => flush(database));
   next();
 });
 
@@ -866,7 +866,7 @@ app.post('/api/candidates/import', asyncRoute(async (req, res) => {
   res.json(result);
 }));
 
-app.put('/api/candidates/:id', async (req, res, next) => {
+app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
   const db = load();
   const candidate = db.candidates.find(item => item.id === req.params.id);
   if (!candidate) return res.status(404).json({ error: 'not found' });
@@ -893,9 +893,9 @@ app.put('/api/candidates/:id', async (req, res, next) => {
   }
   Object.assign(candidate, result.clean, { updatedAt: now() });
   save(db);
-  try { await flush(database); } catch (error) { return next(error); }
+  await flush(database);
   res.json(candidate);
-});
+}));
 
 app.delete('/api/candidates', asyncRoute(async (req, res) => {
   const ids = req.body?.ids;
@@ -929,16 +929,16 @@ app.post('/api/candidates/bulk-update', asyncRoute(async (req, res) => {
   if (updated) { save(db); await flush(database); }
   res.json({ updated });
 }));
-app.delete('/api/candidates/:id', async (req, res, next) => {
+app.delete('/api/candidates/:id', asyncRoute(async (req, res) => {
   const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
   if (account && !db.candidates.some(row => row.id === req.params.id && recruiterOwns(row, account.name))) return res.status(404).json({ error: 'not found' });
   const remaining = db.candidates.filter(item => item.id !== req.params.id);
   if (remaining.length === db.candidates.length) return res.status(404).json({ error: 'not found' });
   db.candidates = remaining;
   save(db);
-  try { await flush(database); } catch (error) { return next(error); }
+  await flush(database);
   res.json({ ok: true });
-});
+}));
 
 const TA_METRICS = ['Candidate Shared', 'Candidate Shortlisted', 'Candidate Offered', 'Candidate Joined (Name)'];
 const TA_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -1627,23 +1627,12 @@ app.post('/api/clients', asyncRoute(async (req, res) => {
   res.json(c);
 }));
 
-app.put('/api/clients/:id', async (req, res, next) => {
-  const db = load();
-  const c = db.clients.find(x => x.id === req.params.id);
-
-  if (!c) {
-    return res.status(404).json({ error: 'not found' });
-  }
-
+app.put('/api/clients/:id', asyncRoute(async (req, res) => {
   const result = cleanClientInput(req.body, true);
-
   if (result.error) {
     return res.status(400).json({ error: result.error });
   }
-
   const b = result.clean;
-  const before = clientAuditSnapshot(c);
-
   const fields = [
     'name',
     'company',
@@ -1660,55 +1649,59 @@ app.put('/api/clients/:id', async (req, res, next) => {
     'emailShared',
     'credentialsShared'
   ];
+  let updatedClient;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      // Re-read the entire snapshot before each attempt because save() writes
+      // related activity, task, campaign and client collections together.
+      const db = await loadFresh();
+      const c = db.clients.find(x => x.id === req.params.id);
+      if (!c) return res.status(404).json({ error: 'not found' });
+      const before = clientAuditSnapshot(c);
+      fields.forEach(field => { if (b[field] !== undefined) c[field] = b[field]; });
+      if (c.communicationStatus === 'opted_out') c.optedOut = true;
+      if (c.optedOut) { c.communicationStatus = 'opted_out'; stopClientSequences(db, c.id, 'opted out'); }
+      else if (c.communicationStatus === 'replied' || c.stage === 'replied') stopClientSequences(db, c.id, 'replied');
 
-  fields.forEach(field => {
-    if (b[field] !== undefined) {
-      c[field] = b[field];
-    }
-  });
-  if (c.communicationStatus === 'opted_out') c.optedOut = true;
-  if (c.optedOut) { c.communicationStatus = 'opted_out'; stopClientSequences(db, c.id, 'opted out'); }
-  else if (c.communicationStatus === 'replied' || c.stage === 'replied') stopClientSequences(db, c.id, 'replied');
+      if (b.stage && b.stage !== c.stage) {
+        log(db, c.id, 'stage', `Stage: ${c.stage} -> ${b.stage}`);
+        c.stage = b.stage;
+        if (b.stage === 'replied') {
+          c.communicationStatus = 'replied';
+          stopClientSequences(db, c.id, 'replied');
+        } else if (b.stage === 'onboarded' || b.stage === 'rejected') {
+          c.followUp = '';
+          stopClientSequences(db, c.id, b.stage);
+        }
+      }
 
-  if (b.stage && b.stage !== c.stage) {
-    log(db, c.id, 'stage', `Stage: ${c.stage} -> ${b.stage}`);
-    c.stage = b.stage;
+      if (b.callStatus && b.callStatus !== c.callStatus) {
+        log(db, c.id, 'call', `Call status: ${b.callStatus}`);
+        c.callStatus = b.callStatus;
+        if (c.stage === 'new') c.stage = 'contacted';
+        if (b.callStatus === 'callback') {
+          const dueAt = c.followUp || new Date(Date.now() + 864e5).toISOString();
+          c.followUp = dueAt;
+          db.tasks.push({ id: uid(), title: `Call back ${c.name}`, clientId: c.id, dueAt, priority: 'high', notes: 'Automatically created from the callback call outcome.', done: false, doneAt: '', createdAt: now(), updatedAt: now() });
+          log(db, c.id, 'task', `Callback reminder created for ${dueAt}`);
+        }
+      }
 
-    if (b.stage === 'replied') {
-      c.communicationStatus = 'replied';
-      stopClientSequences(db, c.id, 'replied');
-    } else if (b.stage === 'onboarded' || b.stage === 'rejected') {
-      c.followUp = '';
-      stopClientSequences(db, c.id, b.stage);
+      const changes = clientAuditChanges(before, clientAuditSnapshot(c));
+      if (changes.length) log(db, c.id, 'record', 'Client record updated', { changes });
+      c.updatedAt = now();
+      save(db);
+      await flush(database);
+      updatedClient = c;
+      break;
+    } catch (error) {
+      if (error.code !== 'CRM_CONCURRENT_UPDATE' || attempt === 2) throw error;
+      await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
     }
   }
 
-  if (b.callStatus && b.callStatus !== c.callStatus) {
-    log(db, c.id, 'call', `Call status: ${b.callStatus}`);
-    c.callStatus = b.callStatus;
-
-    if (c.stage === 'new') {
-      c.stage = 'contacted';
-    }
-    if (b.callStatus === 'callback') {
-      const dueAt = c.followUp || new Date(Date.now() + 864e5).toISOString();
-      c.followUp = dueAt;
-      db.tasks.push({ id: uid(), title: `Call back ${c.name}`, clientId: c.id, dueAt, priority: 'high', notes: 'Automatically created from the callback call outcome.', done: false, doneAt: '', createdAt: now(), updatedAt: now() });
-      log(db, c.id, 'task', `Callback reminder created for ${dueAt}`);
-    }
-  }
-
-  const changes = clientAuditChanges(before, clientAuditSnapshot(c));
-  if (changes.length) log(db, c.id, 'record', 'Client record updated', { changes });
-  c.updatedAt = now();
-  save(db);
-  // A status dropdown immediately reloads the client list after this response.
-  // Wait for queued PostgreSQL writes so that reloads and other app instances
-  // cannot read the previous communication status.
-  try { await flush(database); } catch (error) { return next(error); }
-
-  res.json(c);
-});
+  res.json(updatedClient);
+}));
 
 app.post('/api/clients/bulk-delete', asyncRoute(async (req, res) => {
   const ids = req.body?.ids;

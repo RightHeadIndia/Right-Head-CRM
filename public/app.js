@@ -1,7 +1,7 @@
 /* Company CRM front-end (vanilla JS, no build step) */
 const $ = s => document.querySelector(s);
 const api = async (url, method = 'GET', body) => {
-  const r = await fetch('/api' + url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch('/api' + url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
   if (r.status === 401) { location.replace('/login.html?product=crm&next=%2Findex.html'); throw new Error('Please sign in again.'); }
   let data;
   try { data = await r.json(); } catch (_) { data = { error: 'The server returned an unreadable response.' }; }
@@ -92,12 +92,16 @@ const PAGES = {
   settings: { title: 'Settings & Import', icon: '&#9881;' }
 };
 
+let refreshSequence = 0;
 async function refresh() {
+  const sequence = ++refreshSequence;
   const [nextClients, tasks] = await Promise.all([
     api('/clients'),
     api('/tasks').catch(() => null),
     refreshNotifications()
   ]);
+  // A slower request started before a save must not replace the newer list.
+  if (sequence !== refreshSequence) return;
   clients = nextClients;
   if (tasks) openTaskCount = tasks.filter(task => !task.done).length;
 }
@@ -493,6 +497,7 @@ async function quick(id, patch) {
     const updated = await api('/clients/' + id, 'PUT', patch);
     const index = clients.findIndex(c => c.id === id);
     if (index >= 0) clients[index] = updated;
+    renderNav(); render();
     await refresh();
     toast('Updated');
     render();
@@ -605,11 +610,15 @@ async function saveClient(id) {
   };
   if (!body.name) return toast('Name is required');
   // Moving to a closed stage clears reminders on the server; otherwise keep the picked date
-  const result = id ? await api('/clients/' + id, 'PUT', body) : await api('/clients', 'POST', body);
-  if (result.error) return toast(result.error);
+  const savedClient = id ? await api('/clients/' + id, 'PUT', body) : await api('/clients', 'POST', body);
+  if (savedClient.error) return toast(savedClient.error);
+  const savedIndex = clients.findIndex(client => client.id === savedClient.id);
+  if (savedIndex >= 0) clients[savedIndex] = savedClient;
+  else clients.unshift(savedClient);
   closeModal();
   if (!id) { $('#search').value = ''; page = 'clients'; location.hash = 'clients'; }
-  await refresh(); toast('Saved'); render();
+  renderNav(); render();
+  await refresh(); toast('Saved'); renderNav(); render();
 }
 async function delClient(id) {
   if (!confirm('Delete this client permanently?')) return;
@@ -1174,6 +1183,11 @@ async function renderSettings() {
         <div>
           <label style="font-weight:600;font-size:12px;display:block;margin-bottom:4px;">Option 2: Direct Paste from Google Sheets (Ctrl+V)</label>
           <textarea id="importPaste" style="min-height:65px;font-family:monospace;font-size:11.5px;padding:6px 8px;" placeholder="Select rows in Google Sheets, copy (Ctrl+C), and paste here..."></textarea>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center;">
+            <label>Default sales stage <select id="importDefaultStage">${Object.entries(STAGES).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+            <label>Default communication <select id="importDefaultCommunication">${Object.entries(COMMUNICATION).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+            <label>Default call outcome <select id="importDefaultCall">${Object.entries(CALLS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+          </div>
           <div style="margin-top:6px;">
             <button class="btn primary small" onclick="importPastedText()">Import Pasted Rows</button>
           </div>
@@ -1212,6 +1226,7 @@ const HEADER_ALIASES = {
   source: ['source', 'leadsource'],
   link: ['link', 'website', 'url', 'links', 'linkedin', 'profile', 'profileurl', 'profilelink', 'weburl', 'sheetlink'],
   stage: ['status', 'clientstatus', 'leadstatus', 'stage'],
+  communicationStatus: ['communication', 'communicationstatus', 'communicationstage', 'outreachstatus'],
   followUp: ['followup', 'nextfollowup', 'followupdate', 'nextfollowupdate'],
   lastReply: ['lastreply', 'latestreply'], callStatus: ['callstatus', 'callingstatus'],
   sno: ['sno', 'srno', 'slno', 'serialno', 'serialnumber'],
@@ -1273,7 +1288,7 @@ function rowsToObjects(table) {
       if (f === 'alternateEmails') { (o.alternateEmails ||= []).push(value); return; }
       if (!f || o[f]) { if (h) o.other.push(`${h}: ${value}`); return; } // unknown or repeated column
       if (f === 'stage') { const s = value.toLowerCase().replace(/[\s-]+/g, '_'); o[f] = STAGE_ALIASES[s] || s; }
-      else if (f === 'callStatus') o[f] = value.toLowerCase().replace(/[\s-]+/g, '_');
+      else if (f === 'callStatus' || f === 'communicationStatus') o[f] = value.toLowerCase().replace(/[\s-]+/g, '_');
       else o[f] = value;
     });
     return o;
@@ -1314,7 +1329,7 @@ function parseCsv(text) {
   return rowsToObjects(rows);
 }
 
-function prepareImportRows(rawRows) {
+function prepareImportRows(rawRows, defaults = {}) {
   return rawRows.map(r => {
     const extras = [];
     const sharedFlags = {};
@@ -1339,11 +1354,17 @@ function prepareImportRows(rawRows) {
     if (r.emailSent) extras.push(`Email Sent: ${r.emailSent}`);
     const existingNotes = r.notes ? String(r.notes).trim() : '';
     const notes = [existingNotes, ...extras, ...(r.other || [])].filter(Boolean).join(' | ');
-    const validStage = Object.keys(STAGES).includes(r.stage) ? r.stage : 'new';
+    const validStage = Object.keys(STAGES).includes(r.stage) ? r.stage : (Object.hasOwn(STAGES, defaults.stage) ? defaults.stage : 'new');
     const importedCallStatus = String(r.callStatus || '').toLowerCase().replace(/[\s-]+/g, '_');
     if (importedCallStatus === 'email_shared' && sharedFlags.emailShared === undefined) sharedFlags.emailShared = true;
     if (importedCallStatus === 'credentials_shared' && sharedFlags.credentialsShared === undefined) sharedFlags.credentialsShared = true;
-    const validCall = Object.keys(CALLS).includes(importedCallStatus) ? importedCallStatus : 'not_called';
+    const validCall = Object.keys(CALLS).includes(importedCallStatus) ? importedCallStatus : (Object.hasOwn(CALLS, defaults.callStatus) ? defaults.callStatus : 'not_called');
+    const importedCommunicationStatus = String(r.communicationStatus || '').toLowerCase().replace(/[\s-]+/g, '_');
+    const validCommunication = Object.hasOwn(COMMUNICATION, importedCommunicationStatus)
+      ? importedCommunicationStatus
+      : (Object.hasOwn(COMMUNICATION, defaults.communicationStatus)
+        ? defaults.communicationStatus
+        : (validStage === 'contacted' ? 'contacted' : 'not_contacted'));
     const row = {};
     if (r.name) row.name = r.name;
     if (r.company) row.company = r.company;
@@ -1360,6 +1381,7 @@ function prepareImportRows(rawRows) {
     if (notes) row.notes = notes;
     row.stage = validStage;
     row.callStatus = validCall;
+    row.communicationStatus = validCommunication;
     if (r.followUp) row.followUp = r.followUp;
     return row;
   });
@@ -1416,7 +1438,14 @@ async function importPastedText() {
   } catch (error) {
     return toast('Failed to parse pasted data: ' + error.message);
   }
-  await executeImport(prepareImportRows(rawRows));
+  const defaults = {
+    stage: $('#importDefaultStage')?.value || 'new',
+    communicationStatus: $('#importDefaultCommunication')?.value || '',
+    callStatus: $('#importDefaultCall')?.value || 'not_called'
+  };
+  // When Contacted is selected as the batch stage, keep communication in sync unless the user chose another default.
+  if (defaults.stage === 'contacted' && defaults.communicationStatus === 'not_contacted') defaults.communicationStatus = 'contacted';
+  await executeImport(prepareImportRows(rawRows, defaults));
 }
 
 // ---------- reminders (browser notifications) ----------
