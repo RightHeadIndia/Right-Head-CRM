@@ -1,6 +1,28 @@
 const STAGES = ['Screening', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'];
 const stageLabel = stage => stage === 'Offer' ? 'Offered' : stage === 'Shortlisted' ? 'Interview shortlisted' : stage;
 const $ = selector => document.querySelector(selector);
+const SIDEBAR_VISIBILITY_KEY = 'righthead-sidebar-hidden';
+function initSidebarToggle() {
+  const button = $('#sidebarToggle');
+  if (!button) return;
+  let hidden = false;
+  try { hidden = localStorage.getItem(SIDEBAR_VISIBILITY_KEY) === 'true'; } catch (_) {}
+  const apply = value => {
+    document.body.classList.toggle('talent-sidebar-hidden', value);
+    button.setAttribute('aria-expanded', String(!value));
+    button.setAttribute('aria-label', value ? 'Show sidebar' : 'Hide sidebar');
+    button.title = value ? 'Show sidebar' : 'Hide sidebar';
+    const label = button.querySelector('.sidebar-toggle-label');
+    if (label) label.textContent = value ? 'Show sidebar' : 'Hide sidebar';
+  };
+  apply(hidden);
+  button.addEventListener('click', () => {
+    hidden = !document.body.classList.contains('talent-sidebar-hidden');
+    apply(hidden);
+    try { localStorage.setItem(SIDEBAR_VISIBILITY_KEY, String(hidden)); } catch (_) {}
+  });
+}
+initSidebarToggle();
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 function debounce(callback, delay = 180) {
   let timer;

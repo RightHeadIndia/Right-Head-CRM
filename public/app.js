@@ -1,5 +1,27 @@
 /* Company CRM front-end (vanilla JS, no build step) */
 const $ = s => document.querySelector(s);
+const SIDEBAR_VISIBILITY_KEY = 'righthead-sidebar-hidden';
+function initSidebarToggle() {
+  const button = $('#sidebarToggle');
+  if (!button) return;
+  const label = button.querySelector('.sidebar-toggle-label');
+  const setHidden = hidden => {
+    document.body.classList.toggle('crm-sidebar-hidden', hidden);
+    button.setAttribute('aria-expanded', String(!hidden));
+    button.setAttribute('aria-label', hidden ? 'Show sidebar' : 'Hide sidebar');
+    button.title = hidden ? 'Show sidebar' : 'Hide sidebar';
+    if (label) label.textContent = hidden ? 'Show sidebar' : 'Hide sidebar';
+  };
+  let hidden = false;
+  try { hidden = localStorage.getItem(SIDEBAR_VISIBILITY_KEY) === 'true'; } catch (_) {}
+  setHidden(hidden);
+  button.addEventListener('click', () => {
+    hidden = !document.body.classList.contains('crm-sidebar-hidden');
+    setHidden(hidden);
+    try { localStorage.setItem(SIDEBAR_VISIBILITY_KEY, String(hidden)); } catch (_) {}
+  });
+}
+initSidebarToggle();
 const api = async (url, method = 'GET', body) => {
   const r = await fetch('/api' + url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
   if (r.status === 401) { location.replace('/login.html?product=crm&next=%2Findex.html'); throw new Error('Please sign in again.'); }
@@ -17,8 +39,59 @@ async function logout() { await api('/auth/logout', 'POST', {}); location.replac
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const STAGES = { new: 'New', contacted: 'Contacted', replied: 'Replied (Blue)', onboarded: 'Onboarded (Green)', rejected: 'Said No (Red)' };
 const CALLS = { not_called: 'Not called', connected: 'Connected', no_answer: 'No answer', busy: 'Busy', callback: 'Call back' };
-const COMMUNICATION = { not_contacted: 'Not contacted', contacted: 'Contacted', replied: 'Replied', opted_out: 'Opted out' };
-const awaitingFinalReminderOutcome = c => Boolean(c.finalReminderAt) && c.stage !== 'replied' && c.stage !== 'onboarded' && c.stage !== 'rejected' && c.communicationStatus !== 'replied';
+const COMMUNICATION = { not_contacted: 'Not contacted', contacted: 'Contacted', replied: 'Replied', not_interested: 'Not interested in communication', opted_out: 'Opted out' };
+const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v1';
+const CLIENT_TABLE_DEFAULT_WIDTHS = [42, 210, 190, 120, 160, 140, 160, 190, 160, 190];
+const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 92, 125, 105, 95, 120, 110, 90];
+const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 260, 340, 260, 230, 300, 300, 220];
+function clientTableWidths() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CLIENT_TABLE_WIDTH_KEY) || 'null');
+    if (Array.isArray(saved) && saved.length === CLIENT_TABLE_DEFAULT_WIDTHS.length) {
+      return saved.map((width, index) => Math.max(CLIENT_TABLE_MIN_WIDTHS[index], Math.min(CLIENT_TABLE_MAX_WIDTHS[index], Number(width) || CLIENT_TABLE_DEFAULT_WIDTHS[index])));
+    }
+  } catch (_) {}
+  return [...CLIENT_TABLE_DEFAULT_WIDTHS];
+}
+function initClientTableColumnResizers() {
+  const table = $('.client-table');
+  if (!table) return;
+  const widths = clientTableWidths();
+  const columns = [...table.querySelectorAll('col[data-client-column]')];
+  const applyWidth = (index, width) => {
+    widths[index] = Math.max(CLIENT_TABLE_MIN_WIDTHS[index], Math.min(CLIENT_TABLE_MAX_WIDTHS[index], width));
+    if (columns[index]) columns[index].style.width = `${widths[index]}px`;
+  };
+  columns.forEach((_, index) => applyWidth(index, widths[index]));
+  const persist = () => { try { localStorage.setItem(CLIENT_TABLE_WIDTH_KEY, JSON.stringify(widths)); } catch (_) {} };
+  table.querySelectorAll('[data-resize-client-column]').forEach(handle => {
+    const index = Number(handle.dataset.resizeClientColumn);
+    handle.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const startX = event.clientX, startWidth = widths[index];
+      document.body.classList.add('resizing-client-column');
+      const move = moveEvent => applyWidth(index, startWidth + moveEvent.clientX - startX);
+      const finish = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        document.body.classList.remove('resizing-client-column');
+        persist();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', finish, { once: true });
+      window.addEventListener('pointercancel', finish, { once: true });
+    });
+    handle.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      event.preventDefault();
+      applyWidth(index, widths[index] + (event.key === 'ArrowRight' ? 12 : -12));
+      persist();
+    });
+  });
+}
+const awaitingFinalReminderOutcome = c => Boolean(c.finalReminderAt) && c.stage !== 'replied' && c.stage !== 'onboarded' && c.stage !== 'rejected' && !['replied', 'not_interested'].includes(c.communicationStatus);
 const hasActiveFollowUp = c => c.followUp && !awaitingFinalReminderOutcome(c) && c.stage !== 'onboarded' && c.stage !== 'rejected' && !(c.emailShared && c.credentialsShared);
 const badge = s => { const stage = Object.hasOwn(STAGES, s) ? s : 'new'; return `<span class="badge b-${stage}">${STAGES[stage].split(' ')[0] === 'Said' ? 'Said No' : STAGES[stage].split(' ')[0]}</span>`; };
 const CLIENT_ACTION_ICONS = {
@@ -333,6 +406,7 @@ function renderList() {
   const total = rows.length;
   rows = rows.slice(0, listLimit);
   renderedClientIds = rows.map(client => client.id);
+  const clientHeader = (index, title, content = title) => `<th>${content}<button type="button" class="client-column-resizer" data-resize-client-column="${index}" aria-label="Resize ${title} column" title="Drag to resize · use arrow keys"></button></th>`;
   $('#view').innerHTML = `<div class="toolbar">${stageFilter}<span style="color:var(--muted)">${total} record(s)</span>${page === 'clients' ? `<button class="btn" onclick="go('settings')">&#128229; Import clients</button>` + exportBtn('clients') : ''}</div>
   <div class="bulk-status-toolbar" id="bulkStatusToolbar" hidden>
     <span class="bulk-selected-count" id="bulkSelectedCount"></span>
@@ -356,7 +430,7 @@ function renderList() {
       <button class="btn" onclick="clearClientSelection()">Clear selection</button>
     </div>
   </div>
-  <div class="table-wrap"><table><thead><tr><th class="client-select-cell"><input id="selectVisibleClients" type="checkbox" aria-label="Select all visible clients" title="Select all visible clients" onchange="toggleVisibleClientSelection(this.checked)"></th><th>Client</th><th>Contact</th><th>Sales stage</th><th>Communication</th><th>Call outcome</th><th>Email shared</th><th>Credentials shared</th><th>Next follow-up</th><th>Actions</th></tr></thead><tbody>
+  <div class="table-wrap client-table-wrap"><table class="client-table"><colgroup>${CLIENT_TABLE_DEFAULT_WIDTHS.map((_, index) => `<col data-client-column="${index}">`).join('')}</colgroup><thead><tr>${clientHeader(0, 'Select', '<input id="selectVisibleClients" type="checkbox" aria-label="Select all visible clients" title="Select all visible clients" onchange="toggleVisibleClientSelection(this.checked)">')}${clientHeader(1, 'Client')}${clientHeader(2, 'Contact')}${clientHeader(3, 'Sales stage')}${clientHeader(4, 'Communication')}${clientHeader(5, 'Call outcome')}${clientHeader(6, 'Email shared')}${clientHeader(7, 'Credentials shared')}${clientHeader(8, 'Next follow-up')}${clientHeader(9, 'Actions')}</tr></thead><tbody>
   ${rows.map(c => `<tr class="row-${Object.hasOwn(STAGES, c.stage) ? c.stage : 'new'}">
     <td class="client-select-cell"><input class="client-row-select" type="checkbox" value="${esc(c.id)}" aria-label="Select ${esc(c.name)}" ${selectedClientIds.has(c.id) ? 'checked' : ''} onchange="toggleClientSelection('${c.id}',this.checked)"></td>
     <td><b>${esc(c.name)}</b><br><small style="color:var(--muted)">${esc(c.company)}${c.location ? ' · ' + esc(c.location) : ''}</small></td>
@@ -378,6 +452,7 @@ function renderList() {
     </div></td>
   </tr>`).join('') || '<tr><td colspan="10" class="empty">No clients in this view.</td></tr>'}
   </tbody></table></div>${total > rows.length ? `<div class="actions" style="justify-content:center"><button class="btn" onclick="listLimit+=200;renderList()">Show more (${total - rows.length} not shown)</button></div>` : ''}`;
+  initClientTableColumnResizers();
   updateClientSelectionUI();
 }
 function clearClientFilters() {
@@ -562,6 +637,7 @@ async function logCall(id, event) {
   // Let the browser launch the phone app immediately, and log the attempt in CRM.
   const c = clients.find(x => x.id === id);
   if (!c) return;
+  if (c.communicationStatus === 'not_interested') return toast('This client is marked not interested in communication.');
   api(`/clients/${id}/activity`, 'POST', { type: 'call', note: `Call initiated to ${c.phone}` })
     .then(() => refresh()).then(() => { renderNav(); if (page === 'dashboard') render(); })
     .catch(() => toast('Call opened; activity could not be saved'));
@@ -599,7 +675,7 @@ async function openClient(id) {
   </div>
   <div class="actions">
     ${id && clientEmailAddresses(c).length && !c.optedOut ? `<button type="button" class="btn" onclick="openSendMailModal('${id}')">&#9993; Send email</button>` : ''}
-    ${id && c.phone && settings.whatsapp?.accessToken ? `<button type="button" class="btn" onclick="sendWhatsApp('${id}')">WhatsApp Business</button>` : ''}
+    ${id && c.phone && settings.whatsapp?.accessToken && c.communicationStatus !== 'not_interested' ? `<button type="button" class="btn" onclick="sendWhatsApp('${id}')">WhatsApp Business</button>` : ''}
     ${id ? `<button class="btn danger" onclick="delClient('${id}')">Delete client</button>` : ''}
     <button class="btn" onclick="closeModal()">Close</button>
     <button class="btn primary" onclick="saveClient('${id || ''}')">Save</button>
@@ -700,7 +776,7 @@ const clientEmailAddresses = c => {
     });
 };
 const mailAddressKey = (id, email) => `${id}\n${email.toLowerCase()}`;
-const canMailClient = c => clientEmailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && c.communicationStatus !== 'opted_out' && !awaitingFinalReminderOutcome(c);
+const canMailClient = c => clientEmailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && !['opted_out', 'not_interested'].includes(c.communicationStatus) && !awaitingFinalReminderOutcome(c);
 
 async function renderMail() {
   const [camps, templates, nextSettings] = await Promise.all([
@@ -1204,7 +1280,17 @@ async function renderSettings() {
           <span class="badge b-new" style="font-size:10.5px;">Phone No</span>
           <span class="badge b-new" style="font-size:10.5px;">Email</span>
           <span class="badge b-new" style="font-size:10.5px;">Credentials Shared</span>
+          <span class="badge b-new" style="font-size:10.5px;">Sales Stage</span>
+          <span class="badge b-new" style="font-size:10.5px;">Communication</span>
+          <span class="badge b-new" style="font-size:10.5px;">Call Outcome</span>
+          <span class="badge b-new" style="font-size:10.5px;">Email Shared</span>
         </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;align-items:center;">
+        <span style="font-size:12px;color:var(--muted);">Defaults for columns missing from the file or paste:</span>
+        <label>Sales stage <select id="importDefaultStage">${Object.entries(STAGES).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+        <label>Communication <select id="importDefaultCommunication">${Object.entries(COMMUNICATION).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+        <label>Call outcome <select id="importDefaultCall">${Object.entries(CALLS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px;">
         <div style="background:var(--grey-bg);padding:10px 12px;border-radius:var(--radius-md);border:1px solid var(--line);">
@@ -1218,11 +1304,6 @@ async function renderSettings() {
         <div>
           <label style="font-weight:600;font-size:12px;display:block;margin-bottom:4px;">Option 2: Direct Paste from Google Sheets (Ctrl+V)</label>
           <textarea id="importPaste" style="min-height:65px;font-family:monospace;font-size:11.5px;padding:6px 8px;" placeholder="Select rows in Google Sheets, copy (Ctrl+C), and paste here..."></textarea>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center;">
-            <label>Default sales stage <select id="importDefaultStage">${Object.entries(STAGES).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
-            <label>Default communication <select id="importDefaultCommunication">${Object.entries(COMMUNICATION).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
-            <label>Default call outcome <select id="importDefaultCall">${Object.entries(CALLS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
-          </div>
           <div style="margin-top:6px;">
             <button class="btn primary small" onclick="importPastedText()">Import Pasted Rows</button>
           </div>
@@ -1260,10 +1341,10 @@ const HEADER_ALIASES = {
   alternateEmails: ['alternateemails', 'additionalemail', 'otheremail', 'secondaryemail', 'email2'],
   source: ['source', 'leadsource'],
   link: ['link', 'website', 'url', 'links', 'linkedin', 'profile', 'profileurl', 'profilelink', 'weburl', 'sheetlink'],
-  stage: ['status', 'clientstatus', 'leadstatus', 'stage'],
-  communicationStatus: ['communication', 'communicationstatus', 'communicationstage', 'outreachstatus'],
+  stage: ['status', 'clientstatus', 'leadstatus', 'stage', 'stages', 'salesstage', 'salesstatus', 'leadstage', 'pipelinestage'],
+  communicationStatus: ['communication', 'communicationstatus', 'communicationstage', 'communicationyesno', 'outreachstatus', 'contactstatus', 'contactcommunication'],
   followUp: ['followup', 'nextfollowup', 'followupdate', 'nextfollowupdate'],
-  lastReply: ['lastreply', 'latestreply'], callStatus: ['callstatus', 'callingstatus'],
+  lastReply: ['lastreply', 'latestreply'], callStatus: ['callstatus', 'callingstatus', 'calloutcome', 'callingoutcome', 'callresult', 'calling'],
   sno: ['sno', 'srno', 'slno', 'serialno', 'serialnumber'],
   dateadded: ['dateadded', 'date', 'addedon', 'addeddate', 'dateaddedon', 'entrydate', 'createddate', 'datecreated'],
   location: ['location', 'city', 'address', 'place', 'state', 'country', 'region'],
@@ -1280,6 +1361,15 @@ for (let n = 1; n <= 12; n++) HEADER_ALIASES['reminder' + n] = ['reminder' + n];
 const HEADER_LOOKUP = {};
 Object.entries(HEADER_ALIASES).forEach(([field, list]) => list.forEach(a => { HEADER_LOOKUP[a] = field; }));
 const STAGE_ALIASES = { new_lead: 'new', fresh: 'new', replied: 'replied', reply: 'replied', converted: 'onboarded', customer: 'onboarded', said_no: 'rejected', not_interested: 'rejected', lost: 'rejected' };
+const COMMUNICATION_ALIASES = {
+  yes: 'contacted', y: 'contacted', true: 'contacted',
+  no: 'not_contacted', n: 'not_contacted', false: 'not_contacted',
+  not_interested: 'not_interested', not_interested_in_communication: 'not_interested',
+  not_interested_to_communicate: 'not_interested', do_not_contact: 'not_interested',
+  dont_contact: 'not_interested', no_communication: 'not_interested',
+  opt_out: 'opted_out', optedout: 'opted_out', unsubscribed: 'opted_out',
+  no_contact: 'not_contacted', not_contacted_yet: 'not_contacted'
+};
 
 function parseFlexibleDate(val) {
   if (!val) return '';
@@ -1322,8 +1412,15 @@ function rowsToObjects(table) {
       if (!value) return;
       if (f === 'alternateEmails') { (o.alternateEmails ||= []).push(value); return; }
       if (!f || o[f]) { if (h) o.other.push(`${h}: ${value}`); return; } // unknown or repeated column
-      if (f === 'stage') { const s = value.toLowerCase().replace(/[\s-]+/g, '_'); o[f] = STAGE_ALIASES[s] || s; }
-      else if (f === 'callStatus' || f === 'communicationStatus') o[f] = value.toLowerCase().replace(/[\s-]+/g, '_');
+      if (f === 'stage') {
+        const s = value.toLowerCase().replace(/\s*\([^)]*\)\s*/g, '').trim().replace(/[\s-]+/g, '_');
+        o[f] = STAGE_ALIASES[s] || s;
+      }
+      else if (f === 'communicationStatus') {
+        const s = value.toLowerCase().replace(/[\s-]+/g, '_').replace(/[^a-z0-9_]/g, '');
+        o[f] = COMMUNICATION_ALIASES[s] || s;
+      }
+      else if (f === 'callStatus') o[f] = value.toLowerCase().replace(/[\s-]+/g, '_');
       else o[f] = value;
     });
     return o;
@@ -1395,11 +1492,12 @@ function prepareImportRows(rawRows, defaults = {}) {
     if (importedCallStatus === 'credentials_shared' && sharedFlags.credentialsShared === undefined) sharedFlags.credentialsShared = true;
     const validCall = Object.keys(CALLS).includes(importedCallStatus) ? importedCallStatus : (Object.hasOwn(CALLS, defaults.callStatus) ? defaults.callStatus : 'not_called');
     const importedCommunicationStatus = String(r.communicationStatus || '').toLowerCase().replace(/[\s-]+/g, '_');
+    const defaultCommunication = Object.hasOwn(COMMUNICATION, defaults.communicationStatus) && defaults.communicationStatus !== 'not_contacted'
+      ? defaults.communicationStatus
+      : (validStage === 'contacted' ? 'contacted' : 'not_contacted');
     const validCommunication = Object.hasOwn(COMMUNICATION, importedCommunicationStatus)
       ? importedCommunicationStatus
-      : (Object.hasOwn(COMMUNICATION, defaults.communicationStatus)
-        ? defaults.communicationStatus
-        : (validStage === 'contacted' ? 'contacted' : 'not_contacted'));
+      : defaultCommunication;
     const row = {};
     if (r.name) row.name = r.name;
     if (r.company) row.company = r.company;
@@ -1440,6 +1538,16 @@ async function executeImport(preparedRows) {
   await refresh(); renderNav(); render();
 }
 
+function selectedImportDefaults() {
+  const defaults = {
+    stage: $('#importDefaultStage')?.value || 'new',
+    communicationStatus: $('#importDefaultCommunication')?.value || 'not_contacted',
+    callStatus: $('#importDefaultCall')?.value || 'not_called'
+  };
+  if (defaults.stage === 'contacted' && defaults.communicationStatus === 'not_contacted') defaults.communicationStatus = 'contacted';
+  return defaults;
+}
+
 async function importFile() {
   const input = $('#importFile');
   const f = input.files[0]; if (!f) return toast('Choose a CSV or Excel file first');
@@ -1461,7 +1569,7 @@ async function importFile() {
   } catch (error) {
     return toast('Failed to read file: ' + error.message);
   }
-  await executeImport(prepareImportRows(rawRows));
+  await executeImport(prepareImportRows(rawRows, selectedImportDefaults()));
 }
 
 async function importPastedText() {
@@ -1473,14 +1581,7 @@ async function importPastedText() {
   } catch (error) {
     return toast('Failed to parse pasted data: ' + error.message);
   }
-  const defaults = {
-    stage: $('#importDefaultStage')?.value || 'new',
-    communicationStatus: $('#importDefaultCommunication')?.value || '',
-    callStatus: $('#importDefaultCall')?.value || 'not_called'
-  };
-  // When Contacted is selected as the batch stage, keep communication in sync unless the user chose another default.
-  if (defaults.stage === 'contacted' && defaults.communicationStatus === 'not_contacted') defaults.communicationStatus = 'contacted';
-  await executeImport(prepareImportRows(rawRows, defaults));
+  await executeImport(prepareImportRows(rawRows, selectedImportDefaults()));
 }
 
 // ---------- reminders (browser notifications) ----------

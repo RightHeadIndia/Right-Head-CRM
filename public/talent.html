@@ -13,6 +13,7 @@
 <header class="topbar">
   <a class="brand" href="/" aria-label="Right Head HR Consultants home"><img src="Right head Logo.png" alt="Right Head"><span><span class="brand-orange">RIGHT HEAD</span> <small class="brand-blue">HR CONSULTANTS</small></span></a>
   <nav aria-label="Workspace navigation">
+    <button id="sidebarToggle" class="quiet-button sidebar-toggle" type="button" aria-controls="trackerSidebar" aria-expanded="true" title="Hide sidebar"><span class="sidebar-toggle-icon" aria-hidden="true"><svg class="sidebar-icon-collapse" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 4v16M14 9l-3 3 3 3"/></svg><svg class="sidebar-icon-expand" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 4v16m2-7 3-3-3-3"/></svg></span><span class="sidebar-toggle-label">Hide sidebar</span></button>
     <a class="back-link" href="/">All workspaces</a>
     <a class="back-link" href="/recruit-iq.html">RecruitIQ ATS Score</a>
     <button class="quiet-button theme-toggle" type="button" data-theme-toggle>Dark mode</button>
@@ -31,7 +32,6 @@
   <section class="process-flow" aria-label="Talent Acquisition process flow">
     <strong>Hiring process</strong>
     <p>Screening <span>&rarr;</span> CV shared <span>&rarr;</span> Client shortlisted <span>&rarr;</span> Interview rounds <span>&rarr;</span> Offered <span>&rarr;</span> Joined</p>
-    <small>CV Shared “Shortlisted” means the client wants to interview the profile. Interview “Shortlisted for TI/PI” means the candidate advances to that interview round. Rejected, Not shortlisted, On hold, Withdrawn, Dropped, and Blacklisted are tracked separately.</small>
   </section>
   <section class="candidate-date-filters" aria-label="Filter and sort candidate records">
     <strong>Filter by date</strong>
@@ -45,7 +45,10 @@
   </section>
   <div id="workspaceMessage" class="weekly-message" role="status" hidden></div>
   <div id="candidateBulkActions" class="bulk-actions" hidden><span><strong id="selectedCandidateCount">0</strong> candidates selected</span><label>Set status<select id="bulkCandidateStage"></select></label><button id="updateSelectedCandidateStage" class="secondary-button" type="button">Update selected status</button><button id="clearCandidateSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCandidates" class="danger-button" type="button">Delete selected</button></div>
-  <nav class="tracker-tabs" role="tablist" aria-label="Talent Acquisition trackers">
+  <aside id="trackerSidebar" class="tracker-sidebar" aria-label="Talent Acquisition sidebar">
+    <a class="tracker-sidebar-brand" href="/" aria-label="Right Head HR Consultants home"><img src="Right head Logo.png" alt=""><span><strong><span class="brand-orange">RIGHT HEAD</span></strong><small class="brand-blue">HR CONSULTANTS</small></span></a>
+    <div class="tracker-sidebar-label">TALENT WORKSPACE</div>
+    <nav id="tracker-tabs" class="tracker-tabs" role="tablist" aria-label="Talent Acquisition trackers">
     <button type="button" role="tab" aria-selected="true" data-tab="pipeline"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7L4 5Z"/></svg><span>All Candidates</span></button>
     <button type="button" role="tab" aria-selected="false" data-tab="cvshares"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.5-3.6M8.2 13.2l7.5 3.6"/></svg><span>CV Shared</span></button>
     <button type="button" role="tab" aria-selected="false" data-tab="interviews"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3.5v3M16 3.5v3M3.5 9h17M8 13h3M8 16h7"/></svg><span>Interview Tracker</span></button>
@@ -54,7 +57,13 @@
     <button type="button" role="tab" aria-selected="false" data-tab="weekly"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3.5v3M16 3.5v3M3.5 9h17M8 13h2M14 13h2M8 16h2M14 16h2"/></svg><span>Recruitment Tracker</span></button>
     <button type="button" role="tab" aria-selected="false" data-tab="recruiters"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-1.5a4 4 0 0 1 4-4h2a4 4 0 0 1 4 4V20M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM16 4.5a3.5 3.5 0 0 1 0 6.8M17 14.5h1a4 4 0 0 1 4 4V20"/></svg><span>Recruitment MIS</span></button>
     <button type="button" role="tab" aria-selected="false" data-tab="importhistory"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM3 4h18v3H3zM9 11h6M9 15h6"/></svg><span>Import History</span></button>
-  </nav>
+    </nav>
+    <footer class="tracker-sidebar-foot">
+      <div class="tracker-sidebar-reminder"><span aria-hidden="true">◷</span><span>Reminders checked every minute while this tab is open</span></div>
+      <a class="tracker-sidebar-contact" href="mailto:contact@righthead.in"><span aria-hidden="true">✉</span><span><small>Contact us</small><strong>contact@righthead.in</strong></span></a>
+      <nav class="tracker-sidebar-links" aria-label="Right Head links"><a href="https://rightheadindia.in/" target="_blank" rel="noopener noreferrer">Website</a><a href="https://www.linkedin.com/company/righthead" target="_blank" rel="noopener noreferrer">LinkedIn</a><a href="https://www.instagram.com/right.head_hr/?hl=en" target="_blank" rel="noopener noreferrer">Instagram</a></nav>
+    </footer>
+  </aside>
   <section class="tracker-view" id="interviewsView">
     <section class="candidate-panel">
       <div class="panel-heading"><div><h2>Interview Tracker</h2><p>Mark interviews completed only after they have taken place.</p></div><div class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="interviews" placeholder="Search candidates" aria-label="Search interview tracker"></label><button class="secondary-button" type="button" data-tracker-import="interviews">Upload interview data</button><button class="primary-button" type="button" data-add-candidate>+ Add candidate</button><button class="secondary-button" type="button" data-export>Excel export</button></div></div>
@@ -103,22 +112,22 @@
       </div>
       <div id="trackerMessage" class="weekly-message" role="status" hidden></div>
       <p id="trackerDataQuality" class="mis-data-quality" role="status"></p>
-      <p class="tracker-definition-note">CV sharing target per recruiter: 4 on weekdays; 2 on 1st/3rd/5th Saturdays; and 0 on 2nd/4th/6th Saturdays and Sundays. Actuals use activity dates; Sundays are excluded from totals. CV Shortlisted counts shortlisted CV share records by CV shared date; CV Rejected counts CV shares that are not shortlisted, by CV shared date. Interview Shortlisted and Interview Rejected come from Candidate Status in interview records, dated by the interview row. Interviews Conducted uses actual completion dates. Selected / Offered comes from candidate outcome dates.</p>
       <div id="trackerMetrics" class="mis-metrics tracker-metrics" aria-label="Recruitment tracker summary"></div>
       <div id="trackerMetricDetails" class="tracker-metric-details" hidden></div>
       <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>CV Shortlisted</th><th>Interview Shortlisted</th><th>Interviews Conducted</th><th>Selected / Offered</th><th>CV Rejected</th><th>Interview Rejected</th></tr></thead><tbody id="trackerRows"></tbody><tfoot id="trackerTotals"></tfoot></table><div id="trackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
       <details id="weeklyBreakdown" class="tracker-breakdown">
         <summary>Daily Breakdown</summary>
+        <div class="tracker-date-picker"><label>Week starting Monday<input id="recruiterWeekStart" type="date"></label></div>
         <div class="table-wrap tracker-breakdown-wrap"><table class="tracker-breakdown-table"><thead id="weeklyBreakdownHead"></thead><tbody id="weeklyBreakdownRows"></tbody></table></div>
       </details>
       <details id="monthlyBreakdown" class="tracker-breakdown" hidden>
         <summary>Monthly Breakdown</summary>
+        <div class="tracker-date-picker"><label>Month<input id="recruiterMonth" type="month"></label></div>
         <div class="table-wrap tracker-breakdown-wrap"><table class="tracker-breakdown-table"><thead id="monthlyBreakdownHead"></thead><tbody id="monthlyBreakdownRows"></tbody></table></div>
       </details>
       <details class="recruiter-management tracker-recruiter-admin">
         <summary>Recruiter directory and historical imports</summary>
         <div class="recruiter-add-row"><label>New recruiter name<input id="newRecruiterName" type="text" maxlength="200" placeholder="Enter recruiter name"></label><button id="createRecruiter" class="secondary-button" type="button">Add recruiter</button><button type="button" class="secondary-button" data-tracker-import="weekly">Import archived weekly data</button></div>
-        <p class="tracker-definition-note">Archived weekly entries are preserved for reference and do not contribute to automatically calculated actuals.</p>
         <div id="recruiterDirectory" class="recruiter-directory-list"></div>
       </details>
     </section>
@@ -146,8 +155,15 @@
       <div id="misTrackerMetrics" class="mis-metrics tracker-metrics" aria-label="Recruitment tracker summary"></div>
       <div id="misTrackerMetricDetails" class="tracker-metric-details" hidden></div>
       <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>CV Shortlisted</th><th>Interview Shortlisted</th><th>Interviews Conducted</th><th>Selected / Offered</th><th>CV Rejected</th><th>Interview Rejected</th></tr></thead><tbody id="misTrackerRows"></tbody><tfoot id="misTrackerTotals"></tfoot></table><div id="misTrackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
+
+      <h3>Recruiter Analytics</h3>
+      <div id="recruiterAnalyticsMetrics" class="recruiter-analytics-metrics" aria-label="Recruiter summary metrics"></div>
+      <div id="recruiterAnalytics" class="recruiter-analytics" aria-label="Recruiter analytics"></div>
+      <div id="recruiterWeeklyAnalytics" class="recruiter-weekly-analytics" hidden></div>
+      <div id="recruiterMonthlyAnalytics" class="recruiter-monthly-analytics" hidden></div>
+
       <h3>Data Issues</h3>
-      <div class="mis-issues-guide"><p><strong>What this list means:</strong> It shows source records that need attention; rows are diagnostics, not extra candidates.</p><ul><li><strong>Not linked:</strong> candidate, company, or position could not be matched to a CV share. The record may still appear in a Tracker count based on its source section.</li><li><strong>Missing date:</strong> the record has no usable event date, so it cannot be assigned to a week or month.</li><li><strong>Ambiguous:</strong> the record could belong to more than one application, so the MIS cannot safely assign it.</li></ul></div>
+      <div class="mis-issues-guide"><p>Source records requiring attention or date assignment.</p></div>
       <p id="misDataIssueCount" class="mis-issues-count" aria-live="polite"></p>
       <div class="table-wrap mis-table-wrap mis-issues-wrap"><table class="mis-table mis-issues-table"><colgroup><col class="issue-candidate"><col class="issue-company"><col class="issue-position"><col class="issue-recruiter"><col class="issue-details"><col class="issue-date"><col class="issue-source"></colgroup><thead><tr><th>Candidate</th><th>Company</th><th>Position</th><th>Recruiter</th><th>Issue details</th><th>Event date</th><th>Source section</th></tr></thead><tbody id="misDataIssueRows"></tbody></table><p id="misDataIssuesEmpty" class="empty-state compact" hidden>No data issues for these filters.</p></div>
     </section>

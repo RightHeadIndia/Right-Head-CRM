@@ -15,12 +15,17 @@
     <span id="brandName">Right Head CRM</span>
   </div>
   <nav id="nav"></nav>
-  <div class="side-foot">Reminders are checked every minute while this tab is open.<br><a href="mailto:contact@righthead.in">contact@righthead.in</a><br><a href="https://rightheadindia.in" target="_blank" rel="noopener noreferrer">Website</a> · <a href="https://www.linkedin.com/company/righthead" target="_blank" rel="noopener noreferrer">LinkedIn</a> · <a href="https://www.instagram.com/right.head_hr/?hl=en" target="_blank" rel="noopener noreferrer">Instagram</a><br><button class="btn small" style="margin-top:8px" onclick="logout()">Log out</button></div>
+  <div class="side-foot">
+    <a class="side-foot-contact" href="mailto:contact@righthead.in"><span class="side-foot-icon" aria-hidden="true">✉</span><span><small>Contact us</small><strong>contact@righthead.in</strong></span></a>
+    <nav class="side-foot-links" aria-label="Right Head links"><a href="https://rightheadindia.in" target="_blank" rel="noopener noreferrer">Website</a><a href="https://www.linkedin.com/company/righthead" target="_blank" rel="noopener noreferrer">LinkedIn</a><a href="https://www.instagram.com/right.head_hr/?hl=en" target="_blank" rel="noopener noreferrer">Instagram</a></nav>
+    <button class="btn small" type="button" onclick="logout()">Log out</button>
+  </div>
 </aside>
 <main>
   <header>
     <h1 id="pageTitle">Dashboard</h1>
     <div class="head-actions">
+      <button id="sidebarToggle" class="btn sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" title="Hide sidebar"><span class="sidebar-toggle-icon" aria-hidden="true"><svg class="sidebar-icon-collapse" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 4v16M14 9l-3 3 3 3"/></svg><svg class="sidebar-icon-expand" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 4v16m2-7 3-3-3-3"/></svg></span><span class="sidebar-toggle-label">Hide sidebar</span></button>
       <input id="search" placeholder="Search name, company, phone, email...">
       <div class="notification-anchor">
         <button id="notificationButton" class="notification-button" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="notificationPanel" onclick="toggleNotifications()">

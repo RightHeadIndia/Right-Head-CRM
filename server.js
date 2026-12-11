@@ -10,7 +10,7 @@ const { openDatabase: openSQLiteDatabase, readDatabase: readSQLiteDatabase, writ
 const { openDatabase: openPostgresDatabase, readDatabase: readPostgresDatabase, readFreshDatabase: readFreshPostgresDatabase, writeDatabase: writePostgresDatabase, readRecord: readPostgresRecord, updateRecords: updatePostgresRecords, flush: flushPostgres, closeDatabase, tryAdvisoryLock } = require('./lib/database-postgres');
 const { waitForPostgresWrites } = require('./lib/postgres-response-barrier');
 const { mergeDatabaseViews } = require('./lib/database-merge');
-const { importWorkbook: importHistoricalWorkbook, rebuildWorkbook: rebuildHistoricalWorkbook, dateOnly } = require('./lib/talent-history-import');
+const { importWorkbook: importHistoricalWorkbook, rebuildWorkbook: rebuildHistoricalWorkbook, extractWorkbook: extractHistoricalWorkbook, dateOnly } = require('./lib/talent-history-import');
 const { buildRecruitmentMisReport, buildRecruitmentTracker, filtersFrom: talentMisFiltersFrom, dateKey: talentMisDateKey, calendarWeeks } = require('./lib/talent-mis');
 const HEALTH_CHECK_DATA = require('./public/health-check-data');
 
@@ -79,6 +79,10 @@ const TA_COLLECTIONS = new Set(['candidates', 'weeklyReports', 'taHistoricalImpo
 const flush = async db => {
   if (usingPostgres) await flushPostgres(db);
   if (talentDatabase) await flushPostgres(talentDatabase);
+};
+const flushTalentDatabase = async () => {
+  if (talentDatabase) await flushPostgres(talentDatabase);
+  else if (usingPostgres) await flushPostgres(database);
 };
 const sessions = new Map();
 const revokedSessions = new Set();
@@ -356,6 +360,12 @@ const loadFresh = async collections => {
   const [crmData, talentData] = await Promise.all([crmRead, readFreshPostgresDatabase(talentDatabase, talentCollections)]);
   return mergeDatabaseViews(crmData, talentData, TA_COLLECTIONS);
 };
+const loadTalentFresh = async () => {
+  const collections = [...TA_COLLECTIONS];
+  if (talentDatabase) return readFreshPostgresDatabase(talentDatabase, collections);
+  if (usingPostgres) return readFreshPostgresDatabase(database, collections);
+  return readSQLiteDatabase(database, collections);
+};
 const save = db => {
   if (!talentDatabase) return writeDatabase(database, db);
   const crmData = { ...db }, talentData = { ...db };
@@ -365,6 +375,30 @@ const save = db => {
   talentData.__versions = new Map([...db.__versions].filter(([key]) => TA_COLLECTIONS.has(key.split('/')[0])));
   writeDatabase(database, crmData);
   writePostgresDatabase(talentDatabase, talentData, false);
+};
+const saveTalentCollections = (db, collections) => {
+  const selected = new Set(collections);
+  const talentData = Object.fromEntries([...selected].map(name => [name, db[name] || []]));
+  talentData.settings = db.settings;
+  talentData.__versions = new Map([...db.__versions].filter(([key]) => selected.has(key.split('/')[0]) || key.startsWith('settings/')));
+  if (talentDatabase) writePostgresDatabase(talentDatabase, talentData, false);
+  else if (usingPostgres) writePostgresDatabase(database, talentData, false);
+  else writeDatabase(database, talentData);
+};
+const acquireTalentImportLock = async () => {
+  // Keep large TA imports from racing across Render instances that share the
+  // same PostgreSQL database. All workbook and pasted CV imports use one lock.
+  const lockDatabase = talentDatabase || (usingPostgres ? database : null);
+  if (!lockDatabase) return async () => {};
+  const deadline = Date.now() + 60000;
+  while (Date.now() < deadline) {
+    const release = await tryAdvisoryLock(lockDatabase, 'righthead-ta-imports');
+    if (release) return release;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  const error = new Error('Another Talent Acquisition import is still running. Please try again shortly.');
+  error.code = 'CRM_DATABASE_RECOVERING';
+  throw error;
 };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const now = () => new Date().toISOString();
@@ -506,7 +540,7 @@ const LEGACY_SEQUENCE_DAYS = [1, 2, 4, 7, 10];
 const PREVIOUS_SEQUENCE_DAYS = [1, 3, 5, 7, 9];
 const SEQUENCE_DAYS = [0, 2, 4, 6, 8];
 const CLIENT_TEXT_LIMITS = { name: 200, company: 200, phone: 50, email: 254, source: 500, location: 200, notes: 6000, followUp: 40, lastReply: 6000 };
-const COMMUNICATION = ['not_contacted', 'contacted', 'replied', 'opted_out'];
+const COMMUNICATION = ['not_contacted', 'contacted', 'replied', 'not_interested', 'opted_out'];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function emailAddresses(client) {
   return [...new Set([client.email, ...(Array.isArray(client.alternateEmails) ? client.alternateEmails : [])]
@@ -907,15 +941,28 @@ app.delete('/api/candidates', asyncRoute(async (req, res) => {
   if (!Array.isArray(ids) || !ids.length || ids.length > 5000) return res.status(400).json({ error: 'Select between 1 and 5000 candidates to delete.' });
   const uniqueIds = [...new Set(ids.filter(id => typeof id === 'string' && id.length <= 100))];
   if (!uniqueIds.length) return res.status(400).json({ error: 'No valid candidate IDs were provided.' });
-  const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
-  const selected = new Set(uniqueIds), before = db.candidates.length;
-  if (account && uniqueIds.some(id => { const candidate = db.candidates.find(row => row.id === id); return candidate && !recruiterOwns(candidate, account.name); })) return res.status(404).json({ error: 'One or more selected candidates were not found.' });
-  db.candidates = db.candidates.filter(candidate => !selected.has(candidate.id));
-  const deleted = before - db.candidates.length;
-  if (!deleted) return res.status(404).json({ error: 'No selected candidates were found.' });
-  save(db);
-  await flush(database);
-  res.json({ ok: true, deleted });
+  const selected = new Set(uniqueIds), releaseImportLock = await acquireTalentImportLock();
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const db = await loadTalentFresh(), account = recruiterOnly(req, res, db); if (account === false) return;
+        if (account && uniqueIds.some(id => { const candidate = db.candidates.find(row => row.id === id); return candidate && !recruiterOwns(candidate, account.name); })) return res.status(404).json({ error: 'One or more selected candidates were not found.' });
+        const before = db.candidates.length;
+        db.candidates = db.candidates.filter(candidate => !selected.has(candidate.id));
+        const deleted = before - db.candidates.length;
+        if (!deleted) return res.status(404).json({ error: 'No selected candidates were found.' });
+        saveTalentCollections(db, ['candidates']);
+        await flushTalentDatabase();
+        return res.json({ ok: true, deleted });
+      } catch (error) {
+        if (error.code === 'CRM_CONCURRENT_UPDATE' && attempt < 2) {
+          await new Promise(resolve => setTimeout(resolve, 80 * (attempt + 1)));
+          continue;
+        }
+        throw error;
+      }
+    }
+  } finally { await releaseImportLock(); }
 }));
 
 app.post('/api/candidates/bulk-update', asyncRoute(async (req, res) => {
@@ -1124,9 +1171,14 @@ app.post('/api/ta-cv-shares', asyncRoute(async (req, res) => {
   db.taCvShares.push(record); save(db); await flush(database); res.status(201).json(record);
 }));
 app.post('/api/ta-cv-shares/import', asyncRoute(async (req, res) => {
-  const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
+  // Imports can touch thousands of rows and run on any Render instance. Start
+  // from current PostgreSQL versions so an old process cache is not mistaken
+  // for a real concurrent edit when the imported rows are saved.
   const rows = req.body?.rows;
   if (!Array.isArray(rows) || !rows.length || rows.length > 10000) return res.status(400).json({ error: 'Paste between 1 and 10,000 CV share rows.' });
+  const releaseImportLock = await acquireTalentImportLock();
+  try {
+  const db = await loadFresh(), account = recruiterOnly(req, res, db); if (account === false) return;
   db.taCvShares ||= [];
   const headerKey = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const isLegacyHeader = share => share.imported && headerKey(share.recruiter) === 'date' && headerKey(share.shareStatus) === 'recruiter' && headerKey(share.candidateName) === 'profile';
@@ -1155,19 +1207,33 @@ app.post('/api/ta-cv-shares/import', asyncRoute(async (req, res) => {
     db.taCvShares.push({ id: uid(), ...clean, imported: true, createdAt: timestamp, updatedAt: timestamp });
     imported++;
   }
-  if (imported || repaired || removedHeaders) { save(db); await flush(database); }
+  if (imported || repaired || removedHeaders) { saveTalentCollections(db, ['taCvShares']); await flushTalentDatabase(); }
   res.json({ imported, repaired, removedHeaders, duplicates, blank, total: rows.length });
+  } finally { await releaseImportLock(); }
 }));
 app.post('/api/ta-cv-shares/bulk-delete', asyncRoute(async (req, res) => {
   const ids = req.body?.ids;
   if (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some(id => typeof id !== 'string')) return res.status(400).json({ error: 'Select between 1 and 10,000 CV shares to delete.' });
-  const selected = new Set(ids), db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
-  if (account && ids.some(id => { const row = db.taCvShares.find(item => item.id === id); return row && String(row.recruiter || '').toLowerCase() !== account.name.toLowerCase(); })) return res.status(404).json({ error: 'One or more selected CV shares were not found.' });
-  const before = db.taCvShares.length;
-  db.taCvShares = db.taCvShares.filter(share => !selected.has(share.id));
-  const deleted = before - db.taCvShares.length;
-  if (deleted) { save(db); await flush(database); }
-  res.json({ deleted });
+  const selected = new Set(ids), releaseImportLock = await acquireTalentImportLock();
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const db = await loadTalentFresh(), account = recruiterOnly(req, res, db); if (account === false) return;
+        if (account && ids.some(id => { const row = db.taCvShares.find(item => item.id === id); return row && String(row.recruiter || '').toLowerCase() !== account.name.toLowerCase(); })) return res.status(404).json({ error: 'One or more selected CV shares were not found.' });
+        const before = db.taCvShares.length;
+        db.taCvShares = db.taCvShares.filter(share => !selected.has(share.id));
+        const deleted = before - db.taCvShares.length;
+        if (deleted) { saveTalentCollections(db, ['taCvShares']); await flushTalentDatabase(); }
+        return res.json({ deleted });
+      } catch (error) {
+        if (error.code === 'CRM_CONCURRENT_UPDATE' && attempt < 2) {
+          await new Promise(resolve => setTimeout(resolve, 80 * (attempt + 1)));
+          continue;
+        }
+        throw error;
+      }
+    }
+  } finally { await releaseImportLock(); }
 }));
 app.post('/api/ta-cv-shares/bulk-update', asyncRoute(async (req, res) => {
   const ids = req.body?.ids;
@@ -1303,33 +1369,89 @@ app.post('/api/ta-imports', asyncRoute(async (req, res) => {
   if (!Array.isArray(selected) || !selected.length || selected.length > 50 || selected.some(name => typeof name !== 'string')) return res.status(400).json({ error: 'Select one or more worksheets to import.' });
   const buffer = Buffer.from(encoded, 'base64');
   if (buffer.length > 20 * 1024 * 1024) return res.status(413).json({ error: 'Excel workbooks are limited to 20 MB.' });
-  let db, result;
+  let cvSharedOnlyRequest = false;
   try {
-    db = load();
-    const account = recruiterOnly(req, res, db); if (account === false) return;
-    if (account) {
-      const scoped = {
-        ...db,
-        candidates: db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => structuredClone(row)),
-        taCvShares: (db.taCvShares || []).filter(row => String(row.recruiter || '').toLowerCase() === account.name.toLowerCase()).map(row => structuredClone(row)),
-        weeklyReports: db.weeklyReports.filter(row => String(row.recruiter || '').toLowerCase() === account.name.toLowerCase()).map(row => structuredClone(row)),
-        taRecruiters: [structuredClone(account)],
-        taHistoricalImports: []
-      };
-      result = importHistoricalWorkbook(scoped, buffer, selected, req.body.sourceName || 'Historical workbook');
-      scoped.candidates.forEach(candidate => {
-        candidate.recruiter = account.name;
-        (candidate.interviews || []).forEach(interview => { interview.recruiter = account.name; });
-        (candidate.statusHistory || []).forEach(event => { event.recruiter = account.name; });
+    const selectedSheets = extractHistoricalWorkbook(buffer).sheets.filter(sheet => selected.includes(sheet.name));
+    cvSharedOnlyRequest = selectedSheets.length === selected.length && selectedSheets.every(sheet => sheet.type === 'cv-shared');
+  } catch (error) {
+    return res.status(400).json({ error: `Could not read this workbook: ${error.message}` });
+  }
+  let result, releaseImportLock;
+  try { releaseImportLock = await acquireTalentImportLock(); }
+  catch (error) { return res.status(503).json({ error: error.message }); }
+  try {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      // Each attempt starts from current versions and rebuilds the import from
+      // the original workbook. A concurrent write therefore cannot cause a
+      // blind overwrite or leave a partial import.
+      const db = cvSharedOnlyRequest ? await loadTalentFresh() : await loadFresh();
+      const account = recruiterOnly(req, res, db); if (account === false) return;
+      if (cvSharedOnlyRequest && !account) {
+        const importId = crypto.createHash('sha256').update(buffer).digest('hex');
+        const archived = db.taHistoricalImports.find(item => item.id === importId);
+        const priorSheets = archived?.report?.worksheets || [];
+        if (archived && selected.every(name => archived.sheets?.some(sheet => sheet.name === name))) {
+          result = {
+            importId,
+            worksheets: selected.map(name => ({
+              ...(priorSheets.find(sheet => sheet.name === name) || { name, type: 'cv-shared' }),
+              status: 'already imported'
+            })),
+            candidatesCreated: 0, interviewsAdded: 0, duplicatesSkipped: 0, cvSharesAdded: 0,
+            sourcingRows: 0, weeklyRows: 0, report: archived.report
+          };
+          break;
+        }
+      }
+      if (account) {
+        const scoped = {
+          ...db,
+          candidates: db.candidates.filter(row => recruiterOwns(row, account.name)).map(row => structuredClone(row)),
+          taCvShares: (db.taCvShares || []).filter(row => String(row.recruiter || '').toLowerCase() === account.name.toLowerCase()).map(row => structuredClone(row)),
+          weeklyReports: db.weeklyReports.filter(row => String(row.recruiter || '').toLowerCase() === account.name.toLowerCase()).map(row => structuredClone(row)),
+          taRecruiters: [structuredClone(account)],
+          taHistoricalImports: []
+        };
+        result = importHistoricalWorkbook(scoped, buffer, selected, req.body.sourceName || 'Historical workbook', {
+          repairShiftedCvShares: !cvSharedOnlyRequest
+        });
+        scoped.candidates.forEach(candidate => {
+          candidate.recruiter = account.name;
+          (candidate.interviews || []).forEach(interview => { interview.recruiter = account.name; });
+          (candidate.statusHistory || []).forEach(event => { event.recruiter = account.name; });
+        });
+        scoped.taCvShares.forEach(share => { share.recruiter = account.name; });
+        db.candidates = db.candidates.filter(row => !recruiterOwns(row, account.name)).concat(scoped.candidates);
+        db.taCvShares = (db.taCvShares || []).filter(row => String(row.recruiter || '').toLowerCase() !== account.name.toLowerCase()).concat(scoped.taCvShares);
+        db.weeklyReports = db.weeklyReports.filter(row => String(row.recruiter || '').toLowerCase() !== account.name.toLowerCase()).concat(scoped.weeklyReports);
+      } else result = importHistoricalWorkbook(db, buffer, selected, req.body.sourceName || 'Historical workbook', {
+        repairShiftedCvShares: !cvSharedOnlyRequest
       });
-      scoped.taCvShares.forEach(share => { share.recruiter = account.name; });
-      db.candidates = db.candidates.filter(row => !recruiterOwns(row, account.name)).concat(scoped.candidates);
-      db.taCvShares = (db.taCvShares || []).filter(row => String(row.recruiter || '').toLowerCase() !== account.name.toLowerCase()).concat(scoped.taCvShares);
-      db.weeklyReports = db.weeklyReports.filter(row => String(row.recruiter || '').toLowerCase() !== account.name.toLowerCase()).concat(scoped.weeklyReports);
-    } else result = importHistoricalWorkbook(db, buffer, selected, req.body.sourceName || 'Historical workbook');
-  } catch (error) { return res.status(400).json({ error: `Could not import this workbook: ${error.message}` }); }
-  if (result.worksheets.some(sheet => sheet.status === 'imported')) { save(db); await flush(database); }
+      if (result.worksheets.some(sheet => sheet.status === 'imported')) {
+        const cvSharedOnly = result.worksheets.every(sheet => sheet.type === 'cv-shared');
+        if (cvSharedOnly) {
+          saveTalentCollections(db, ['taCvShares', 'taHistoricalImports']);
+          await flushTalentDatabase();
+        } else {
+          save(db);
+          await flush(database);
+        }
+      }
+      break;
+    } catch (error) {
+      if (error.code === 'CRM_CONCURRENT_UPDATE' && attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 80 * (attempt + 1)));
+        continue;
+      }
+      if (error.code === 'CRM_CONCURRENT_UPDATE') {
+        return res.status(409).json({ error: 'Another update overlapped this workbook import. No changes were overwritten; please retry the import.' });
+      }
+      return res.status(400).json({ error: `Could not import this workbook: ${error.message}` });
+    }
+  }
   res.json(result);
+  } finally { await releaseImportLock(); }
 }));
 app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
   if (String(req.query.report || '') === 'tracker') {
@@ -1674,6 +1796,7 @@ app.put('/api/clients/:id', asyncRoute(async (req, res) => {
       fields.forEach(field => { if (b[field] !== undefined) c[field] = b[field]; });
       if (c.communicationStatus === 'opted_out') c.optedOut = true;
       if (c.optedOut) { c.communicationStatus = 'opted_out'; stopClientSequences(db, c.id, 'opted out'); }
+      else if (c.communicationStatus === 'not_interested') stopClientSequences(db, c.id, 'not interested in communication');
       else if (c.communicationStatus === 'replied' || c.stage === 'replied') stopClientSequences(db, c.id, 'replied');
 
       if (b.stage && b.stage !== c.stage) {
@@ -2277,6 +2400,7 @@ app.post('/api/whatsapp/send', asyncRoute(async (req, res) => {
   const { clientId, message = '' } = req.body || {};
   const db = load(), c = db.clients.find(x => x.id === clientId), w = db.settings.whatsapp || {};
   if (!c) return res.status(404).json({ error: 'client not found' });
+  if (c.communicationStatus === 'not_interested') return res.status(409).json({ error: 'this client is marked not interested in communication' });
   if (!c.phone) return res.status(400).json({ error: 'this client has no phone number' });
   if (!message.trim() || message.length > 6000) return res.status(400).json({ error: 'message must be text no longer than 6000 characters' });
   if (!whatsappConfigured(w)) return res.status(400).json({ error: 'WhatsApp Cloud API is not configured in Settings.' });
@@ -2366,7 +2490,7 @@ function followUpDueToday(client) {
 const FINAL_REMINDER_NUMBER = 4;
 const FINAL_REMINDER_WAIT_HOURS = 48;
 function isFinalReminderPending(client) {
-  if (!client?.finalReminderAt || ['replied', 'onboarded', 'rejected'].includes(client.stage) || client.communicationStatus === 'replied') return false;
+  if (!client?.finalReminderAt || ['replied', 'onboarded', 'rejected'].includes(client.stage) || ['replied', 'not_interested'].includes(client.communicationStatus)) return false;
   const sentAt = Date.parse(client.finalReminderAt);
   return Number.isFinite(sentAt);
 }
@@ -2381,7 +2505,7 @@ function mailStage(client) {
 }
 
 function audience(db, audienceKey) {
-  let list = db.clients.filter(c => emailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && c.communicationStatus !== 'opted_out' && !isFinalReminderPending(c));
+  let list = db.clients.filter(c => emailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && !['opted_out', 'not_interested'].includes(c.communicationStatus) && !isFinalReminderPending(c));
   if (audienceKey === 'all' || audienceKey === 'selected') return list;
   if (audienceKey === 'due_followups') {
     return list.filter(followUpDueToday);
@@ -2813,7 +2937,8 @@ function numberedFollowUpStatus(db, client, email, configuredMessages) {
     .filter(activity => activity.clientId === client.id && activity.type === 'mail' && sameEmail(emailFromMailActivity(activity, db), email))
     .sort((a, b) => b.at.localeCompare(a.at))[0];
   let reason = '';
-  if (client.optedOut || client.communicationStatus === 'opted_out') reason = 'opted out';
+  if (client.communicationStatus === 'not_interested') reason = 'not interested in communication';
+  else if (client.optedOut || client.communicationStatus === 'opted_out') reason = 'opted out';
   else if (client.communicationStatus === 'replied' || client.stage === 'replied') reason = 'client replied';
   else if (latestMail && hasReplyAfter(db, client.id, latestMail.at)) reason = 'client replied to the last email';
   else if (['onboarded', 'rejected'].includes(client.stage)) reason = 'client is in a closed stage';
@@ -2880,7 +3005,7 @@ async function runSequenceScheduler() {
     let finalizedClients = false;
     for (const client of startDb.clients) {
       const finalReminderAt = Date.parse(client.finalReminderAt || '');
-      if (!Number.isFinite(finalReminderAt) || finalReminderAt + FINAL_REMINDER_WAIT_HOURS * 60 * 60 * 1000 > Date.now() || ['replied', 'onboarded', 'rejected'].includes(client.stage) || client.communicationStatus === 'replied' || hasReplyAfter(startDb, client.id, client.finalReminderAt)) continue;
+      if (!Number.isFinite(finalReminderAt) || finalReminderAt + FINAL_REMINDER_WAIT_HOURS * 60 * 60 * 1000 > Date.now() || ['replied', 'onboarded', 'rejected'].includes(client.stage) || ['replied', 'not_interested'].includes(client.communicationStatus) || hasReplyAfter(startDb, client.id, client.finalReminderAt)) continue;
       const finalized = startDb.clients.find(item => item.id === client.id);
       if (!finalized || finalized.stage === 'rejected') continue;
       log(startDb, finalized.id, 'stage', `Stage: ${finalized.stage} -> rejected (48 hours after final reminder, no reply)`);
@@ -2911,15 +3036,17 @@ async function runSequenceScheduler() {
           const state = saved?.recipients.find(r => sameSequenceRecipient(r, recipientState));
           const current = db.clients.find(c => c.id === recipientState.clientId);
           if (state && state.status === 'awaiting_outcome') {
-            if (!current || current.optedOut || current.communicationStatus === 'opted_out' || !addressStillSaved) {
+            if (!current || current.optedOut || ['opted_out', 'not_interested'].includes(current.communicationStatus) || !addressStillSaved) {
               state.status = 'stopped';
-              state.stopReason = current?.optedOut || current?.communicationStatus === 'opted_out'
+              state.stopReason = current?.communicationStatus === 'not_interested'
+                ? 'not interested in communication'
+                : current?.optedOut || current?.communicationStatus === 'opted_out'
                 ? 'opted out'
                 : 'client or email address is no longer available';
             } else if (!emailAddresses(current).some(email => sameEmail(email, destination))) {
               state.status = 'stopped';
               state.stopReason = 'client email address changed';
-            } else if (['replied', 'onboarded', 'rejected'].includes(current.stage) || current.communicationStatus === 'replied' || hasReplyAfter(db, current.id, current.finalReminderAt)) {
+            } else if (['replied', 'onboarded', 'rejected'].includes(current.stage) || ['replied', 'not_interested'].includes(current.communicationStatus) || hasReplyAfter(db, current.id, current.finalReminderAt)) {
               state.status = 'complete';
             } else {
               log(db, current.id, 'stage', `Stage: ${current.stage} -> rejected (no reply after final follow-up)`);
@@ -2937,7 +3064,7 @@ async function runSequenceScheduler() {
           }
           continue;
         }
-        if (!client || !addressStillSaved || client.optedOut || ['opted_out', 'replied'].includes(client.communicationStatus) || ['replied', 'onboarded', 'rejected'].includes(client.stage) || !step) {
+        if (!client || !addressStillSaved || client.optedOut || ['opted_out', 'not_interested', 'replied'].includes(client.communicationStatus) || ['replied', 'onboarded', 'rejected'].includes(client.stage) || !step) {
           const db = load(), saved = db.campaigns.find(c => c.id === candidate.id), r = saved?.recipients.find(x => sameSequenceRecipient(x, recipientState));
           if (r) { r.status = !step ? 'complete' : 'stopped'; r.runAt = ''; r.retryAt = ''; }
           if (saved) {
@@ -3116,6 +3243,7 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
   const availableEmails = emailAddresses(c);
   const email = requestedEmail === undefined ? availableEmails[0] : typeof requestedEmail === 'string' ? requestedEmail.trim() : '';
   if (!email || !availableEmails.some(address => sameEmail(address, email))) return res.status(400).json({ error: 'choose an email address saved for this client' });
+  if (c.communicationStatus === 'not_interested') return res.status(409).json({ error: 'this client is marked not interested in communication' });
   if (c.optedOut || c.communicationStatus === 'opted_out') return res.status(409).json({ error: 'this client opted out of email' });
 
   if (typeof subject !== 'string' || typeof body !== 'string' ||
@@ -3135,6 +3263,7 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
   c = db.clients.find(x => x.id === clientId);
   if (!c) return res.status(404).json({ error: 'client not found' });
   if (!emailAddresses(c).some(address => sameEmail(address, email))) return res.status(409).json({ error: 'This email address is no longer saved for the client.' });
+  if (c.communicationStatus === 'not_interested') return res.status(409).json({ error: 'this client is marked not interested in communication' });
   if (c.optedOut || c.communicationStatus === 'opted_out') return res.status(409).json({ error: 'this client opted out of email' });
   const cleanSubject = subject.replace(/[\r\n]+/g, ' ').trim();
   const threadContext = mailThreadContext(db, c.id, email);
@@ -3401,7 +3530,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
       const numberedMessage = useNumberedFollowUpMessages && followUpStatus?.eligible
         ? cleanFollowUpMessages[followUpStatus.nextFollowUpNumber]
         : null;
-      const eligible = recipient && emailAddresses(recipient).some(email => sameEmail(email, c.mailTo)) && !recipient.optedOut && recipient.communicationStatus !== 'opted_out' && !isFinalReminderPending(recipient) &&
+      const eligible = recipient && emailAddresses(recipient).some(email => sameEmail(email, c.mailTo)) && !recipient.optedOut && !['opted_out', 'not_interested'].includes(recipient.communicationStatus) && !isFinalReminderPending(recipient) &&
         recipient.stage !== 'rejected' &&
         (key === 'all' || key === 'selected' || recipient.stage === key || (key === 'due_followups' && followUpDueToday(recipient) && (!useStageMessages || cleanStageMessages[mailStage(recipient)]))) &&
         (!useNumberedFollowUpMessages || numberedMessage);
@@ -3615,6 +3744,6 @@ process.once('SIGTERM', shutdown);
 }
 
 startCRM().catch(err => {
-  console.error('CRM startup failed:', err.message);
+  console.error('CRM startup failed:', err?.stack || err);
   process.exitCode = 1;
 });
