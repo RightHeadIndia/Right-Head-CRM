@@ -8,6 +8,7 @@ const api = async (url, method = 'GET', body) => {
   if (!r.ok) {
     const error = new Error(data.error || 'The request could not be completed.');
     error.name = 'ApiError'; error.status = r.status;
+    error.data = data;
     throw error;
   }
   return data;
@@ -460,7 +461,8 @@ async function applyBulkClientStatus() {
   try {
     for (const id of ids) {
       try {
-        await api('/clients/' + id, 'PUT', patch);
+        const current = clients.find(item => item.id === id);
+        await api('/clients/' + id, 'PUT', { ...patch, expectedUpdatedAt: current?.updatedAt || current?.createdAt || '' });
         updatedIds.push(id);
       } catch (error) {
         const client = clients.find(item => item.id === id);
@@ -474,7 +476,10 @@ async function applyBulkClientStatus() {
     }
     updatedIds.forEach(id => selectedClientIds.delete(id));
     render();
-    if (failures.length) {
+    const conflicts = failures.filter(message => message.includes('changed after you opened it') || message.includes('changed while saving')).length;
+    if (conflicts) {
+      toast(`Updated ${updatedIds.length} of ${ids.length}. ${conflicts} client(s) changed in another session; latest data is loaded. Review the selected rows before applying again.`);
+    } else if (failures.length) {
       const details = failures.slice(0, 3).join('; ');
       toast(`Updated ${updatedIds.length} of ${ids.length}. Failed: ${details}${failures.length > 3 ? `; and ${failures.length - 3} more` : ''}`);
     } else toast(`Updated ${updatedIds.length} client(s).`);
@@ -494,7 +499,8 @@ $('#search').addEventListener('input', () => {
 
 async function quick(id, patch) {
   try {
-    const updated = await api('/clients/' + id, 'PUT', patch);
+    const current = clients.find(c => c.id === id);
+    const updated = await api('/clients/' + id, 'PUT', { ...patch, expectedUpdatedAt: current?.updatedAt || current?.createdAt || '' });
     const index = clients.findIndex(c => c.id === id);
     if (index >= 0) clients[index] = updated;
     renderNav(); render();
@@ -502,6 +508,14 @@ async function quick(id, patch) {
     toast('Updated');
     render();
   } catch (error) {
+    if (error.status === 409) {
+      const latest = error.data?.latest;
+      const index = clients.findIndex(c => c.id === id);
+      if (latest && index >= 0) clients[index] = latest;
+      await refresh().catch(() => {}); renderNav(); render();
+      toast('Another user changed this client. Latest data loaded; review it and reapply your change if appropriate.');
+      return;
+    }
     toast(error.message || 'Could not save this change');
     await refresh(); render();
   }
@@ -557,8 +571,10 @@ async function logTouch(id, type, note) {
 }
 
 // ---------- client modal ----------
+let editingClientUpdatedAt = '';
 async function openClient(id) {
   const c = id ? clients.find(x => x.id === id) : {};
+  editingClientUpdatedAt = id ? (c?.updatedAt || c?.createdAt || '') : '';
   const acts = id ? await api(`/clients/${id}/activities`) : [];
   $('#modalBox').innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
     <h2 style="margin:0">${id ? esc(c.name) : 'Add Client'}</h2>
@@ -606,11 +622,30 @@ async function saveClient(id) {
     location: $('#f_location') ? $('#f_location').value : '', source: $('#f_source') ? $('#f_source').value : '',
     stage: $('#f_stage').value, callStatus: $('#f_call').value, communicationStatus: $('#f_comm').value, notes: $('#f_notes').value, optedOut: $('#f_optedOut').checked,
     emailShared: $('#f_emailShared').value === 'true', credentialsShared: $('#f_credentialsShared').value === 'true',
-    followUp: $('#f_follow').value ? new Date($('#f_follow').value).toISOString() : ''
+    followUp: $('#f_follow').value ? new Date($('#f_follow').value).toISOString() : '',
+    ...(id ? { expectedUpdatedAt: editingClientUpdatedAt } : {})
   };
   if (!body.name) return toast('Name is required');
   // Moving to a closed stage clears reminders on the server; otherwise keep the picked date
-  const savedClient = id ? await api('/clients/' + id, 'PUT', body) : await api('/clients', 'POST', body);
+  let savedClient;
+  try { savedClient = id ? await api('/clients/' + id, 'PUT', body) : await api('/clients', 'POST', body); }
+  catch (error) {
+    if (error.status === 409) {
+      if (confirm(`${error.message}\n\nOK reloads the latest client and discards these unsaved form edits. Cancel keeps your edits open.`)) {
+        if (error.data?.latest) {
+          const index = clients.findIndex(client => client.id === id);
+          if (index >= 0) clients[index] = error.data.latest;
+        }
+        closeModal();
+        await refresh().catch(() => {});
+        if (id) await openClient(id);
+        renderNav(); render();
+      }
+      return;
+    }
+    toast(error.message || 'Could not save this client');
+    return;
+  }
   if (savedClient.error) return toast(savedClient.error);
   const savedIndex = clients.findIndex(client => client.id === savedClient.id);
   if (savedIndex >= 0) clients[savedIndex] = savedClient;

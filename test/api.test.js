@@ -525,6 +525,41 @@ test('client create / validate / update', async () => {
   assert.ok(updated.details.changes.some(change => change.field === 'stage' && change.before === 'new' && change.after === 'contacted'));
 });
 
+test('client updates persist across records and reject stale edits without overwriting newer values', async () => {
+  const first = await call('POST', '/api/clients', { name: 'Versioned client A', company: 'Original A' });
+  const second = await call('POST', '/api/clients', { name: 'Versioned client B', company: 'Original B' });
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+
+  const updatedFirst = await call('PUT', `/api/clients/${first.json.id}`, {
+    company: 'Saved A', expectedUpdatedAt: first.json.updatedAt
+  });
+  const updatedSecond = await call('PUT', `/api/clients/${second.json.id}`, {
+    company: 'Saved B', expectedUpdatedAt: second.json.updatedAt
+  });
+  assert.equal(updatedFirst.status, 200);
+  assert.equal(updatedSecond.status, 200);
+
+  const stale = await call('PUT', `/api/clients/${first.json.id}`, {
+    company: 'Stale overwrite', expectedUpdatedAt: first.json.updatedAt
+  });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.json.conflict, true);
+  assert.equal(stale.json.latest.company, 'Saved A');
+
+  const concurrentBase = updatedFirst.json.updatedAt;
+  const concurrent = await Promise.all([
+    call('PUT', `/api/clients/${first.json.id}`, { company: 'Concurrent A', expectedUpdatedAt: concurrentBase }),
+    call('PUT', `/api/clients/${first.json.id}`, { company: 'Concurrent B', expectedUpdatedAt: concurrentBase })
+  ]);
+  assert.deepEqual(concurrent.map(result => result.status).sort(), [200, 409]);
+  const persisted = await call('GET', '/api/clients');
+  assert.equal(persisted.status, 200);
+  assert.equal(persisted.json.find(client => client.id === first.json.id).company,
+    concurrent.find(result => result.status === 200).json.company);
+  assert.equal(persisted.json.find(client => client.id === second.json.id).company, 'Saved B');
+});
+
 test('notifications include due follow-ups, open tasks, and recent client replies', async () => {
   const pastDue = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const client = await call('POST', '/api/clients', {

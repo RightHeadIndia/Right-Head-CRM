@@ -368,6 +368,11 @@ const save = db => {
 };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const now = () => new Date().toISOString();
+const touchUpdatedAt = record => {
+  const previous = Date.parse(record.updatedAt || '') || 0;
+  record.updatedAt = new Date(Math.max(Date.now(), previous + 1)).toISOString();
+  return record.updatedAt;
+};
 
 function safeText(value, max = 300) { return String(value ?? '').trim().slice(0, max); }
 function escapeHtml(value) { return safeText(value, 10000).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])); }
@@ -1633,6 +1638,7 @@ app.put('/api/clients/:id', asyncRoute(async (req, res) => {
     return res.status(400).json({ error: result.error });
   }
   const b = result.clean;
+  const expectedUpdatedAt = typeof req.body?.expectedUpdatedAt === 'string' ? req.body.expectedUpdatedAt : '';
   const fields = [
     'name',
     'company',
@@ -1657,6 +1663,13 @@ app.put('/api/clients/:id', asyncRoute(async (req, res) => {
       const db = await loadFresh();
       const c = db.clients.find(x => x.id === req.params.id);
       if (!c) return res.status(404).json({ error: 'not found' });
+      if (expectedUpdatedAt && expectedUpdatedAt !== (c.updatedAt || c.createdAt || '')) {
+        return res.status(409).json({
+          error: 'This client changed after you opened it. The latest record has been loaded; review it before trying again.',
+          conflict: true,
+          latest: c
+        });
+      }
       const before = clientAuditSnapshot(c);
       fields.forEach(field => { if (b[field] !== undefined) c[field] = b[field]; });
       if (c.communicationStatus === 'opted_out') c.optedOut = true;
@@ -1689,13 +1702,22 @@ app.put('/api/clients/:id', asyncRoute(async (req, res) => {
 
       const changes = clientAuditChanges(before, clientAuditSnapshot(c));
       if (changes.length) log(db, c.id, 'record', 'Client record updated', { changes });
-      c.updatedAt = now();
+      touchUpdatedAt(c);
       save(db);
       await flush(database);
       updatedClient = c;
       break;
     } catch (error) {
-      if (error.code !== 'CRM_CONCURRENT_UPDATE' || attempt === 2) throw error;
+      if (error.code !== 'CRM_CONCURRENT_UPDATE') throw error;
+      if (attempt === 2) {
+        const latestDb = await loadFresh().catch(() => null);
+        const latest = latestDb?.clients.find(client => client.id === req.params.id) || null;
+        return res.status(409).json({
+          error: 'The CRM changed while saving. The latest data is available; review it and retry your change.',
+          conflict: true,
+          latest
+        });
+      }
       await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
     }
   }
@@ -1881,7 +1903,7 @@ app.post('/api/clients/:id/activity', (req, res) => {
   if (type === 'call') c.communicationStatus = c.optedOut ? 'opted_out' : 'contacted';
   if (type === 'whatsapp' || type === 'linkedin') c.communicationStatus = c.optedOut ? 'opted_out' : 'contacted';
 
-  c.updatedAt = now();
+  touchUpdatedAt(c);
   save(db);
   res.json(c);
 });
@@ -2269,7 +2291,7 @@ app.post('/api/whatsapp/send', asyncRoute(async (req, res) => {
   if (!response.ok) return res.status(502).json({ error: result.error?.message || 'WhatsApp message was not accepted.' });
   const messageId = result.messages?.[0]?.id || '';
   const activity = { id: uid(), clientId: c.id, type: 'whatsapp', note: `WhatsApp API accepted message${messageId ? ` (${messageId})` : ''}: ${message.trim()}`, providerMessageId: messageId, deliveryStatus: 'accepted', at: now() };
-  db.activities.push(activity); c.communicationStatus = 'contacted'; c.updatedAt = now(); save(db);
+  db.activities.push(activity); c.communicationStatus = 'contacted'; touchUpdatedAt(c); save(db);
   res.json({ ok: true, status: 'accepted', messageId });
 }));
 
@@ -2302,7 +2324,7 @@ app.post('/api/webhooks/whatsapp', (req, res) => {
       client.lastReply = message.text.body;
       if (!['onboarded', 'rejected'].includes(client.stage)) client.stage = 'replied';
       client.communicationStatus = /\b(unsubscribe|stop|remove me|do not contact|don't contact|opt.?out)\b/i.test(message.text.body) ? 'opted_out' : 'replied';
-      client.optedOut = client.communicationStatus === 'opted_out'; client.updatedAt = now();
+      client.optedOut = client.communicationStatus === 'opted_out'; touchUpdatedAt(client);
       log(db, client.id, 'reply', `WhatsApp reply: ${message.text.body}`);
       stopClientSequences(db, client.id, client.optedOut ? 'opted out' : 'replied'); changed = true;
     }
@@ -2864,7 +2886,7 @@ async function runSequenceScheduler() {
       log(startDb, finalized.id, 'stage', `Stage: ${finalized.stage} -> rejected (48 hours after final reminder, no reply)`);
       finalized.stage = 'rejected';
       finalized.followUp = '';
-      finalized.updatedAt = now();
+      touchUpdatedAt(finalized);
       finalizedClients = true;
     }
     if (finalizedClients) { save(startDb); await flush(database); }
@@ -2903,7 +2925,7 @@ async function runSequenceScheduler() {
               log(db, current.id, 'stage', `Stage: ${current.stage} -> rejected (no reply after final follow-up)`);
               current.stage = 'rejected';
               current.followUp = '';
-              current.updatedAt = now();
+              touchUpdatedAt(current);
               stopClientSequences(db, current.id, 'no reply after final follow-up');
             }
             if (saved) {
@@ -2984,7 +3006,7 @@ async function runSequenceScheduler() {
                 ? ''
                 : new Date(Date.now() + (saved.steps[r.nextStep].day - step.day) * 864e5).toISOString();
               if (r.status === 'awaiting_outcome') c.finalReminderAt = now();
-              c.updatedAt = now();
+              touchUpdatedAt(c);
             }
             const nextActive = saved.recipients.some(x => ['active', 'retry', 'sending', 'awaiting_outcome'].includes(x.status));
             r.runAt = r.status === 'awaiting_outcome'
@@ -3198,7 +3220,7 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
     } else {
       current.followUp = new Date(Date.now() + EMAIL_FOLLOW_UP_HOURS * 60 * 60 * 1000).toISOString();
     }
-    current.updatedAt = now();
+    touchUpdatedAt(current);
   }
 
   save(latest);
