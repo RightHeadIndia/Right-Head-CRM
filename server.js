@@ -9,7 +9,7 @@ const { backup: sqliteBackup } = require('node:sqlite');
 const { openDatabase: openSQLiteDatabase, readDatabase: readSQLiteDatabase, writeDatabase: writeSQLiteDatabase, readRecord: readSQLiteRecord, updateRecords: updateSQLiteRecords } = require('./lib/database');
 const { openDatabase: openPostgresDatabase, readDatabase: readPostgresDatabase, readFreshDatabase: readFreshPostgresDatabase, writeDatabase: writePostgresDatabase, readRecord: readPostgresRecord, updateRecords: updatePostgresRecords, flush: flushPostgres, closeDatabase, tryAdvisoryLock } = require('./lib/database-postgres');
 const { waitForPostgresWrites } = require('./lib/postgres-response-barrier');
-const { mergeDatabaseViews } = require('./lib/database-merge');
+const { mergeDatabaseViews, splitDatabaseViews } = require('./lib/database-merge');
 const { importWorkbook: importHistoricalWorkbook, rebuildWorkbook: rebuildHistoricalWorkbook, extractWorkbook: extractHistoricalWorkbook, dateOnly } = require('./lib/talent-history-import');
 const { buildRecruitmentMisReport, buildRecruitmentTracker, filtersFrom: talentMisFiltersFrom, dateKey: talentMisDateKey, calendarWeeks } = require('./lib/talent-mis');
 const HEALTH_CHECK_DATA = require('./public/health-check-data');
@@ -368,11 +368,7 @@ const loadTalentFresh = async () => {
 };
 const save = db => {
   if (!talentDatabase) return writeDatabase(database, db);
-  const crmData = { ...db }, talentData = { ...db };
-  for (const name of TA_COLLECTIONS) crmData[name] = [];
-  for (const name of Object.keys(db)) if (TA_COLLECTIONS.has(name)) talentData[name] = db[name];
-  crmData.__versions = new Map([...db.__versions].filter(([key]) => !TA_COLLECTIONS.has(key.split('/')[0])));
-  talentData.__versions = new Map([...db.__versions].filter(([key]) => TA_COLLECTIONS.has(key.split('/')[0])));
+  const { crmData, talentData } = splitDatabaseViews(db, TA_COLLECTIONS);
   writeDatabase(database, crmData);
   writePostgresDatabase(talentDatabase, talentData, false);
 };
@@ -3691,7 +3687,7 @@ require('./lib/tools').mount(app, ctx);
 const ai = require('./lib/ai');
 ai.mount(app, ctx);
 require('./lib/recruit-iq').mount(app, {
-  load, save, now,
+  load, loadFresh, save, now,
   flush: () => flush(database),
   analyze: ai.analyzeRecruitIQ,
   extractJob: ai.extractRecruitIQJob,

@@ -85,17 +85,27 @@ function mockAnalysis(cvText) {
   };
 }
 
-async function startWorkflowServer(t, { failOnName = '' } = {}) {
+async function startWorkflowServer(t, { failOnName = '', conflictJobTitle = '' } = {}) {
   let db = {
     recruitIqJobs: [], recruitIqCandidates: [], recruitIqMatches: [], recruitIqProcessingJobs: [],
     candidates: [], settings: { ai: { provider: 'gemini', apiKey: 'test-key' } }
   };
   let aiCalls = 0;
+  let freshLoads = 0, conflictPending = Boolean(conflictJobTitle);
   const app = express();
   app.use(express.json({ limit: '30mb' }));
   mount(app, {
     load: () => db,
-    save: next => { db = next; },
+    loadFresh: async () => { freshLoads++; return structuredClone(db); },
+    save: next => {
+      if (conflictPending && next.recruitIqJobs.some(job => job.title === conflictJobTitle)) {
+        conflictPending = false;
+        const error = new Error('Simulated concurrent write.');
+        error.code = 'CRM_CONCURRENT_UPDATE';
+        throw error;
+      }
+      db = next;
+    },
     flush: async () => {},
     now: () => new Date().toISOString(),
     analyze: async (_aiContext, input) => {
@@ -119,8 +129,20 @@ async function startWorkflowServer(t, { failOnName = '' } = {}) {
     });
     return { response, data: await response.json() };
   };
-  return { request, getDb: () => db, getAiCalls: () => aiCalls };
+  return { request, getDb: () => db, getAiCalls: () => aiCalls, getFreshLoads: () => freshLoads };
 }
+
+test('JD creation reloads fresh data and retries a transient concurrent-write conflict', async t => {
+  const { request, getDb, getFreshLoads } = await startWorkflowServer(t, { conflictJobTitle: 'Conflict Retry Engineer' });
+  const saved = await request('/api/recruit-iq/jobs', {
+    title: 'Conflict Retry Engineer',
+    description: 'Engineer required to build reliable software systems and collaborate with product teams.'
+  });
+  assert.equal(saved.response.status, 200);
+  assert.equal(getFreshLoads(), 2);
+  assert.equal(getDb().recruitIqJobs.length, 1);
+  assert.equal(getDb().recruitIqJobs[0].id, saved.data.id);
+});
 
 test('JD and three CV upload flow saves candidates, matches only selections, ranks them, and caches individual reports', async t => {
   const { request, getDb, getAiCalls } = await startWorkflowServer(t);
@@ -210,6 +232,53 @@ test('CVs can be saved before a job is created and matched after the JD is added
   assert.equal(result.response.status, 200);
   assert.ok(result.data.match.total >= 0 && result.data.match.total <= 100);
   assert.equal(getDb().recruitIqMatches[0].jobId, jd.data.id);
+});
+
+test('CV header name replaces a generic upload filename after matching', async t => {
+  const { request } = await startWorkflowServer(t);
+  const fixture = cvFixtures[0];
+  const uploaded = await request('/api/recruit-iq/uploads', {
+    files: [{ name: 'resume-final-2026.txt', data: Buffer.from(fixture.text).toString('base64') }]
+  });
+  assert.equal(uploaded.response.status, 202);
+
+  const deadline = Date.now() + 10000;
+  let candidate;
+  while (Date.now() < deadline) {
+    const snapshot = await request('/api/recruit-iq?view=matches');
+    candidate = snapshot.data.candidates.find(item => item.hasCv);
+    if (candidate) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.equal(candidate?.name, 'Not Mentioned', 'generic filename labels should not be presented as a candidate name');
+
+  const jd = await request('/api/recruit-iq/jobs', {
+    title: 'Banking Fraud Analyst',
+    description: 'Banking fraud analyst requiring Python, SQL, practical fraud analytics, banking domain experience and a bachelor degree.',
+    requirements: {}
+  });
+  const result = await request(`/api/recruit-iq/jobs/${jd.data.id}/match/${candidate.id}`, {});
+  assert.equal(result.response.status, 200);
+  assert.equal(result.data.candidate.name, fixture.name, 'the source-supported name in the CV should replace the filename fallback');
+});
+
+test('candidate names are cleaned from descriptive CV filenames', async t => {
+  const { request } = await startWorkflowServer(t);
+  const fixture = cvFixtures[0];
+  const uploaded = await request('/api/recruit-iq/uploads', {
+    files: [{ name: 'resume-asha-sharma-cv-2026.txt', data: Buffer.from(fixture.text).toString('base64') }]
+  });
+  assert.equal(uploaded.response.status, 202);
+
+  const deadline = Date.now() + 10000;
+  let candidate;
+  while (Date.now() < deadline) {
+    const snapshot = await request('/api/recruit-iq?view=matches');
+    candidate = snapshot.data.candidates.find(item => item.hasCv);
+    if (candidate) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.equal(candidate?.name, 'Asha Sharma');
 });
 
 test('a failed Gemini assessment creates no saved match or fake score', async t => {

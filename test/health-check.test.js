@@ -23,12 +23,22 @@ test('HR Health Check has the complete required questionnaire and scoring', () =
   ]);
 });
 
-test('the public page uses the shared questions and the central orbit interaction', () => {
+test('the public page uses shared questions and renders complete assessment results', () => {
   const html = fs.readFileSync(path.join(__dirname, '../public/health-check.html'), 'utf8');
   assert.match(html, /health-check-data\.js/);
-  assert.match(html, /class="orbit-center"/);
-  assert.match(html, /data-question/);
+  assert.match(html, /class="question-row"/);
+  assert.match(html, /data-section/);
   assert.match(html, /ratingOptions/);
   assert.match(html, /Business Impact Assessment/);
+  assert.match(html, /id="emailNotice"/);
+  assert.match(html, /Report email sent to contact@righthead\.in/);
+  assert.match(html, /record\.emailStatus==='failed'/);
+  assert.match(html, /id="analysisStatus"/);
+  assert.match(html, /id="maturityDonut"/);
+  assert.match(html, /id="impactChart"/);
+  assert.match(html, /id="impactLegend"/);
+  assert.match(html, /r\.sections\?\.find/);
+  assert.match(html, /AI-generated findings &amp; recommended solutions/);
+  assert.match(html, /actionPlan/);
   assert.match(html, /consultantPanel/);
 });

@@ -110,6 +110,34 @@ test('Overlapping employment periods are deduplicated correctly', () => {
   assert.ok(result.hadOverlaps);
 });
 
+test('CV-stated total experience is retained when the extracted work history is incomplete', () => {
+  const aiResult = {
+    profile: {
+      name: 'Riya Verma',
+      totalExperience: '7 years and 8 months',
+      employmentHistory: [{ company: 'Northstar', designation: 'Sales Manager', duration: 'Jan 2024 - Dec 2024', responsibilities: [] }]
+    },
+    matching: {
+      dimensions: DIMENSIONS.map(name => ({ name, score: 0, evidence: '' })),
+      requirementBreakdown: []
+    }
+  };
+  const cvText = 'Riya Verma has approximately 7 years and 8 months of sales experience. Northstar, Sales Manager, Jan 2024 - Dec 2024.';
+  const verified = verifyMatch(aiResult, {}, cvText, '');
+
+  assert.equal(verified.profile.totalExperience, '7 years and 8 months');
+});
+
+test('computed employment duration uses clear singular wording', () => {
+  const aiResult = {
+    profile: { employmentHistory: [{ company: 'Northstar', designation: 'Sales Manager', duration: 'Jan 2024 - Dec 2024', responsibilities: [] }] },
+    matching: { dimensions: DIMENSIONS.map(name => ({ name, score: 0, evidence: '' })), requirementBreakdown: [] }
+  };
+  const verified = verifyMatch(aiResult, {}, 'Sales Manager at Northstar, Jan 2024 - Dec 2024.', '');
+
+  assert.equal(verified.profile.totalExperience, '1 year');
+});
+
 test('Domain experience separation: candidate with higher total experience but lower domain experience is evaluated strictly', () => {
   const requirements = cleanRequirements({ industries: ['Healthcare'] });
   const aiResult = {
