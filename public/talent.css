@@ -211,6 +211,7 @@ h1 { margin-top: 12px; font-size: 35px; line-height: 1.2; }
 .table-wrap td select, .table-wrap td input:not([type="checkbox"]) { min-height: 34px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th { padding: 11px 16px; color: var(--muted); background: var(--surface-muted); font-size: 9px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+:root:not([data-theme="dark"]) table thead th { background: #173b5e; color: #f4f8fc; }
 th:first-child, td:first-child { padding-left: 22px; }
 td { padding: 13px 16px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 11px; white-space: nowrap; }
 .candidate-name { color: var(--ink); font-size: 12px; font-weight: 700; }
