@@ -786,7 +786,7 @@ async function renderMail() {
   ]);
   mailTpls = templates;
   settings = nextSettings;
-  const smtpOk = settings.smtp.host && settings.smtp.user;
+  const smtpOk = Boolean(settings.smtp.host && settings.smtp.user && settings.smtp.pass);
   $('#view').innerHTML = `
   ${smtpOk ? '' : '<div class="note">Email (SMTP) is not configured yet, so campaigns will run in <b>simulation mode</b> (logged but not actually sent). Add SMTP details in Settings.</div>'}
   <div class="grid cols">
@@ -1191,7 +1191,7 @@ async function renderSettings() {
   settings = nextSettings; const s = settings.smtp;
   const w = settings.whatsapp || {};
   const general = await aiSettingsPanel(aiStatus, settings);
-  const smtpConfigured = s.host && s.user;
+  const smtpConfigured = Boolean(s.host && s.user && s.pass);
   $('#view').innerHTML = `<div class="settings-grid">
     <!-- Block 1: General & AI Settings -->
     ${general}
