@@ -1,0 +1,19 @@
+
+name: Render Health Check
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check Right Head CRM
+        run: |
+          curl --fail --silent --show-error \
+          --max-time 60 \
+          https://right-head-crm.onrender.com/ \
+          -o /dev/null
