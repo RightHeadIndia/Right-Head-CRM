@@ -1466,6 +1466,7 @@ function refreshTrackerRecordMetrics(report) {
 function renderTrackerBreakdown(report, range) {
   const recruiters = report.rows.map(row => row.recruiter);
   if (trackerPeriod === 'weekly') {
+    $('#recruiterWeekStart').value = range.startDate;
     const days = Array.from({ length: 6 }, (_, index) => {
       const date = new Date(`${range.startDate}T12:00:00`); date.setDate(date.getDate() + index);
       return localDateKey(date);
@@ -2215,6 +2216,16 @@ $('#monthlyControls').hidden = trackerPeriod !== 'monthly';
 $('#trackerWeekStart').addEventListener('change', () => {
   const date = new Date(`${$('#trackerWeekStart').value}T12:00:00`);
   if (!Number.isNaN(date.getTime())) { $('#trackerWeekStart').value = localDateKey(mondayFor(date)); persistTrackerViewState(); loadRecruitmentTracker(); }
+});
+$('#recruiterWeekStart').addEventListener('change', () => {
+  const date = new Date(`${$('#recruiterWeekStart').value}T12:00:00`);
+  if (!Number.isNaN(date.getTime())) {
+    const monday = localDateKey(mondayFor(date));
+    $('#recruiterWeekStart').value = monday;
+    $('#trackerWeekStart').value = monday;
+    persistTrackerViewState();
+    loadRecruitmentTracker();
+  }
 });
 $('#previousTrackerPeriod').addEventListener('click', () => {
   const date = new Date(`${$('#trackerWeekStart').value}T12:00:00`); date.setDate(date.getDate() - 7);

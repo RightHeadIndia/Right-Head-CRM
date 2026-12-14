@@ -615,16 +615,20 @@ footer { font-size:13.5px; border-top:1px solid var(--line); }
 @media(max-width:720px) { .tracker-metric-details { margin:0 15px 12px; } }
 .tracker-summary-wrap { max-height:65vh; min-height:0; margin:0 22px 14px; }
 .tracker-summary-table { width:100%; min-width:1040px; table-layout:fixed; }
-.tracker-summary-table th,.tracker-summary-table td { min-width:0; max-width:none; padding:8px; overflow-wrap:anywhere; }
+.tracker-summary-table th,.tracker-summary-table td { min-width:0; max-width:none; padding:8px; white-space:normal; overflow-wrap:anywhere; }
 .tracker-summary-table th:first-child { width:16%; }
-.tracker-summary-table thead th { position:sticky; top:0; z-index:2; background:var(--surface-muted); }
+.tracker-summary-table th:not(:first-child),.tracker-summary-table td:not(:first-child) { text-align:center; vertical-align:middle; }
+.tracker-summary-table thead th { position:sticky; top:0; z-index:2; background:var(--surface-muted); white-space:normal; overflow-wrap:normal; word-break:normal; line-height:1.35; vertical-align:middle; }
 .tracker-summary-table tbody th { color:var(--ink); text-align:left; }
 .tracker-summary-table tfoot th,.tracker-summary-table tfoot td { position:sticky; bottom:0; z-index:1; border-top:2px solid var(--line); background:var(--surface-muted); font-weight:750; }
-.tracker-cv-cell { display:grid; gap:3px; min-width:0; }
+.tracker-cv-cell { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; width:100%; min-width:0; text-align:center; }
 .tracker-cv-cell > strong { color:var(--brand); font-size:14px; }
-.tracker-cv-cell > small { color:var(--muted); font-size:9px; line-height:1.35; }
+.tracker-cv-cell > small { min-width:0; max-width:100%; color:var(--muted); font-size:9px; line-height:1.35; white-space:normal; overflow-wrap:anywhere; }
 .tracker-breakdown { margin:0 22px 14px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
 .tracker-breakdown summary { padding:11px 13px; color:var(--brand); font-size:11px; font-weight:750; cursor:pointer; }
+.tracker-date-picker { display:flex; align-items:flex-end; padding:10px 12px; }
+.tracker-date-picker label { display:grid; width:max-content; max-width:100%; gap:4px; color:var(--muted); font-size:12px; font-weight:700; }
+.tracker-date-picker input { width:180px; max-width:100%; height:36px; padding:0 9px; border:1px solid var(--line); border-radius:7px; background:var(--surface-muted); color:var(--ink); font-size:13px; }
 .tracker-breakdown-wrap { min-height:0; max-height:58vh; border-top:1px solid var(--line-soft); }
 .tracker-breakdown-table { width:100%; min-width:0; table-layout:fixed; }
 .tracker-breakdown-table thead th { position:sticky; top:0; z-index:2; background:var(--surface-muted); }
