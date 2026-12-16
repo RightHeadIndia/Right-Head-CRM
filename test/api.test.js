@@ -145,12 +145,25 @@ test('CV share pipeline stage validates and persists', async () => {
   assert.equal(talentLogin.status, 200);
   cookie = talentLogin.headers.get('set-cookie').split(';')[0];
 
+  assert.equal((await call('POST', '/api/ta-cv-shares/detect-stage', {
+    name: 'candidate.txt', data: Buffer.from('Candidate: Jordan Lee\nCurrent Status: Awaiting feedback').toString('base64')
+  }, { nocookie: true })).status, 401);
+  const detected = await call('POST', '/api/ta-cv-shares/detect-stage', {
+    name: 'candidate.txt', data: Buffer.from('Candidate: Jordan Lee\nCurrent Status: Awaiting feedback').toString('base64')
+  });
+  assert.equal(detected.status, 200);
+  assert.deepEqual(detected.json, { stage: 'Awaiting feedback' });
+  const notDetected = await call('POST', '/api/ta-cv-shares/detect-stage', {
+    name: 'candidate.txt', data: Buffer.from('Jordan joined a new company after being shortlisted for a scholarship.').toString('base64')
+  });
+  assert.equal(notDetected.json.stage, null);
+
   const created = await call('POST', '/api/ta-cv-shares', {
     sharedAt: '2026-12-02', recruiter: 'Rashi', candidateName: 'CV Stage Candidate',
-    cvStage: 'Shortlisted for TI'
+    cvStage: 'Shortlisted'
   });
   assert.equal(created.status, 201);
-  assert.equal(created.json.cvStage, 'Shortlisted for TI');
+  assert.equal(created.json.cvStage, 'Shortlisted');
 
   const invalid = await call('PUT', `/api/ta-cv-shares/${created.json.id}`, { cvStage: 'Unrecognized stage' });
   assert.equal(invalid.status, 400);

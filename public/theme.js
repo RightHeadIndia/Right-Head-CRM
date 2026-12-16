@@ -14,11 +14,12 @@
     const selected = theme === 'dark' ? 'dark' : 'light';
     root.dataset.theme = selected;
     const themeColor = document.querySelector('meta[name="theme-color"]');
-    if (themeColor) themeColor.content = selected === 'dark' ? '#091a27' : '#f4f8fb';
+    if (themeColor) themeColor.content = selected === 'dark' ? '#081522' : '#F4F7FC';
 
     document.querySelectorAll('[data-theme-toggle]').forEach(button => {
       const target = selected === 'dark' ? 'light' : 'dark';
-      button.textContent = `${target === 'dark' ? 'Dark' : 'Light'} mode`;
+      const label = button.querySelector('span') || button;
+      label.textContent = `${target === 'dark' ? 'Dark' : 'Light'} mode`;
       button.setAttribute('aria-label', `Switch to ${target} mode`);
       button.setAttribute('aria-pressed', String(selected === 'dark'));
       button.title = `Switch to ${target} mode`;

@@ -12,6 +12,9 @@ const { waitForPostgresWrites } = require('./lib/postgres-response-barrier');
 const { mergeDatabaseViews, splitDatabaseViews } = require('./lib/database-merge');
 const { importWorkbook: importHistoricalWorkbook, rebuildWorkbook: rebuildHistoricalWorkbook, extractWorkbook: extractHistoricalWorkbook, dateOnly } = require('./lib/talent-history-import');
 const { buildRecruitmentMisReport, buildRecruitmentTracker, filtersFrom: talentMisFiltersFrom, dateKey: talentMisDateKey, calendarWeeks } = require('./lib/talent-mis');
+const { inferExplicitCvStage } = require('./lib/cv-stage');
+const recruitIq = require('./lib/recruit-iq');
+const { extractFile } = recruitIq;
 const HEALTH_CHECK_DATA = require('./public/health-check-data');
 
 const PORT = process.env.PORT || 3000;
@@ -1150,6 +1153,12 @@ app.get('/api/ta-cv-shares', asyncRoute(async (req, res) => {
   const db = await loadFresh(['taCvShares', 'taRecruiters']), account = recruiterOnly(req, res, db); if (account === false) return;
   const rows = db.taCvShares.filter(row => !account || String(row.recruiter || '').toLowerCase() === account.name.toLowerCase()).slice().sort((a, b) => String(b.sharedAt || '').localeCompare(String(a.sharedAt || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   res.json(rows);
+}));
+app.post('/api/ta-cv-shares/detect-stage', asyncRoute(async (req, res) => {
+  let cvText;
+  try { cvText = await extractFile({ name: req.body?.name, data: req.body?.data }); }
+  catch (error) { error.status ||= 400; throw error; }
+  res.json({ stage: inferExplicitCvStage(cvText) });
 }));
 app.post('/api/ta-cv-shares', asyncRoute(async (req, res) => {
   const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
@@ -3686,7 +3695,7 @@ const ctx = { load, save, uid, now, log, STAGES, CALLS };
 require('./lib/tools').mount(app, ctx);
 const ai = require('./lib/ai');
 ai.mount(app, ctx);
-require('./lib/recruit-iq').mount(app, {
+recruitIq.mount(app, {
   load, loadFresh, save, now,
   flush: () => flush(database),
   analyze: ai.analyzeRecruitIQ,

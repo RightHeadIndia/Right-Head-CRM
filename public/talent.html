@@ -6,17 +6,22 @@
 <meta name="theme-color" content="#f4f8fb">
 <title>Talent Acquisition | Right Head HR Consultants</title>
 <link rel="icon" type="image/png" href="Right head Logo.png">
-<script src="theme.js"></script>
-<link rel="stylesheet" href="talent.css?v=20261207-compact-filter-controls">
+<script src="theme.js?v=20261216-ats-analytics"></script>
+<link rel="stylesheet" href="talent.css?v=20261216-ats-analytics">
 </head>
 <body>
 <header class="topbar">
   <a class="brand" href="/" aria-label="Right Head HR Consultants home"><img src="Right head Logo.png" alt="Right Head"><span><span class="brand-orange">RIGHT HEAD</span> <small class="brand-blue">HR CONSULTANTS</small></span></a>
   <nav aria-label="Workspace navigation">
-    <button id="sidebarToggle" class="quiet-button sidebar-toggle" type="button" aria-controls="trackerSidebar" aria-expanded="true" title="Hide sidebar"><span class="sidebar-toggle-icon" aria-hidden="true"><svg class="sidebar-icon-collapse" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 4v16M14 9l-3 3 3 3"/></svg><svg class="sidebar-icon-expand" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 4v16m2-7 3-3-3-3"/></svg></span><span class="sidebar-toggle-label">Hide sidebar</span></button>
+    <button id="sidebarToggle" class="quiet-button sidebar-toggle" type="button" aria-controls="trackerSidebar" aria-expanded="true" title="Collapse sidebar"><span class="sidebar-toggle-icon" aria-hidden="true"><svg class="sidebar-icon-collapse" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 4v16M14 9l-3 3 3 3"/></svg><svg class="sidebar-icon-expand" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 4v16m2-7 3-3-3-3"/></svg></span><span class="sidebar-toggle-label">Hide sidebar</span></button>
     <a class="back-link" href="/">All workspaces</a>
     <a class="back-link" href="/recruit-iq.html">RecruitIQ ATS Score</a>
-    <button class="quiet-button theme-toggle" type="button" data-theme-toggle>Dark mode</button>
+    <div class="topbar-notifications">
+      <button id="notificationToggle" class="icon-button" type="button" aria-label="Notifications" aria-controls="notificationPanel" aria-expanded="false" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg></button>
+      <div id="notificationPanel" class="notification-panel" role="status" hidden><strong>Notifications</strong><p>Reminders checked every minute while this tab is open</p></div>
+    </div>
+    <button class="quiet-button theme-toggle" type="button" data-theme-toggle><svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg><svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg><span>Dark mode</span></button>
+    <div class="topbar-profile" aria-label="Signed-in profile"><span class="profile-avatar" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-1a7 7 0 0 1 14 0v1"/></svg></span><span class="profile-copy"><strong id="profileName">Talent Acquisition</strong><small id="profileRole">Workspace</small></span></div>
     <button id="logout" class="quiet-button" type="button">Log out</button>
   </nav>
 </header>
@@ -29,28 +34,12 @@
     </div>
     <div class="heading-actions"><button id="importTracker" class="secondary-button" type="button">Import Existing Tracker</button><button id="addCandidate" class="primary-button" type="button"><span aria-hidden="true">+</span> Add candidate</button></div>
   </section>
-  <section class="process-flow" aria-label="Talent Acquisition process flow">
-    <strong>Hiring process</strong>
-    <p>Screening <span>&rarr;</span> CV shared <span>&rarr;</span> Client shortlisted <span>&rarr;</span> Interview rounds <span>&rarr;</span> Offered <span>&rarr;</span> Joined</p>
-  </section>
-  <section class="candidate-date-filters" aria-label="Filter and sort candidate records">
-    <strong>Filter by date</strong>
-    <label>Month<select id="filterMonth"><option value="">All months</option><option value="01">January</option><option value="02">February</option><option value="03">March</option><option value="04">April</option><option value="05">May</option><option value="06">June</option><option value="07">July</option><option value="08">August</option><option value="09">September</option><option value="10">October</option><option value="11">November</option><option value="12">December</option></select></label>
-    <label>Date<input id="filterDate" type="date" aria-label="Filter by exact date; blank shows all dates"></label>
-    <label>Year<select id="filterYear"><option value="">All years</option></select></label>
-    <label class="recruiter-filter">Recruiter<select id="recruiterFilter"><option value="">All recruiters</option></select></label>
-    <label>Sort by date<select id="dateSort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
-    <button id="clearDateFilters" class="secondary-button" type="button">Clear filters</button>
-    <div id="cvSharedFilterControls" hidden><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="cvshares" placeholder="Search CV shares" aria-label="Search CV shared records"></label><label class="select-wrap"><span class="sr-only">Filter by CV stage</span><select id="cvShareStageFilter" aria-label="Filter by CV stage"><option value="">All CV stages</option><option value="Not set">Not set</option><option>Shared with client</option><option>Awaiting feedback</option><option>Shortlisted</option><option>Not shortlisted</option><option>On hold</option><option>Withdrawn</option><option>Dropped</option><option>Blacklisted</option></select></label></div>
-  </section>
-  <div id="workspaceMessage" class="weekly-message" role="status" hidden></div>
-  <div id="candidateBulkActions" class="bulk-actions" hidden><span><strong id="selectedCandidateCount">0</strong> candidates selected</span><label>Set status<select id="bulkCandidateStage"></select></label><button id="updateSelectedCandidateStage" class="secondary-button" type="button">Update selected status</button><button id="clearCandidateSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCandidates" class="danger-button" type="button">Delete selected</button></div>
   <aside id="trackerSidebar" class="tracker-sidebar" aria-label="Talent Acquisition sidebar">
     <a class="tracker-sidebar-brand" href="/" aria-label="Right Head HR Consultants home"><img src="Right head Logo.png" alt=""><span><strong><span class="brand-orange">RIGHT HEAD</span></strong><small class="brand-blue">HR CONSULTANTS</small></span></a>
     <div class="tracker-sidebar-label">TALENT WORKSPACE</div>
     <nav id="tracker-tabs" class="tracker-tabs" role="tablist" aria-label="Talent Acquisition trackers">
-    <button type="button" role="tab" aria-selected="true" data-tab="pipeline"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7L4 5Z"/></svg><span>All Candidates</span></button>
-    <button type="button" role="tab" aria-selected="false" data-tab="cvshares"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.5-3.6M8.2 13.2l7.5 3.6"/></svg><span>CV Shared</span></button>
+    <button type="button" role="tab" aria-selected="false" data-tab="pipeline"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v5l-4 2v-7L4 5Z"/></svg><span>All Candidates</span></button>
+    <button type="button" role="tab" aria-selected="true" data-tab="cvshares"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="m8.2 10.8 7.5-3.6M8.2 13.2l7.5 3.6"/></svg><span>CV Shared</span></button>
     <button type="button" role="tab" aria-selected="false" data-tab="interviews"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3.5v3M16 3.5v3M3.5 9h17M8 13h3M8 16h7"/></svg><span>Interview Tracker</span></button>
     <button type="button" role="tab" aria-selected="false" data-tab="offers"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h12M8 12h12M8 19h12"/><path d="m3.5 5 1.5 1.5L7 4.5M3.5 12l1.5 1.5L7 11M3.5 19l1.5 1.5L7 18"/></svg><span>Shortlisted</span></button>
     <button type="button" role="tab" aria-selected="false" data-tab="joined"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16.5 9"/></svg><span>Offered / Joined</span></button>
@@ -64,6 +53,31 @@
       <nav class="tracker-sidebar-links" aria-label="Right Head links"><a href="https://rightheadindia.in/" target="_blank" rel="noopener noreferrer">Website</a><a href="https://www.linkedin.com/company/righthead" target="_blank" rel="noopener noreferrer">LinkedIn</a><a href="https://www.instagram.com/right.head_hr/?hl=en" target="_blank" rel="noopener noreferrer">Instagram</a></nav>
     </footer>
   </aside>
+  <div class="workspace-layout">
+  <div class="workspace-main">
+  <section class="process-flow" aria-label="Talent Acquisition process flow">
+    <strong>Hiring process</strong>
+    <ol class="pipeline-steps">
+      <li><span>Screening</span></li>
+      <li><span>CV shared</span></li>
+      <li><span>Client shortlisted</span></li>
+      <li><span>Interview rounds</span></li>
+      <li><span>Offered</span></li>
+      <li><span>Joined</span></li>
+    </ol>
+  </section>
+  <section class="candidate-date-filters" aria-label="Filter and sort candidate records">
+    <strong>Filter by date</strong>
+    <label>Month<select id="filterMonth"><option value="">All months</option><option value="01">January</option><option value="02">February</option><option value="03">March</option><option value="04">April</option><option value="05">May</option><option value="06">June</option><option value="07">July</option><option value="08">August</option><option value="09">September</option><option value="10">October</option><option value="11">November</option><option value="12">December</option></select></label>
+    <label>Date<input id="filterDate" type="date" aria-label="Filter by exact date; blank shows all dates"></label>
+    <label>Year<select id="filterYear"><option value="">All years</option></select></label>
+    <label class="recruiter-filter">Recruiter<select id="recruiterFilter"><option value="">All recruiters</option></select></label>
+    <label>Sort by date<select id="dateSort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
+    <button id="clearDateFilters" class="secondary-button" type="button">Clear filters</button>
+    <div id="cvSharedFilterControls" hidden><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="cvshares" placeholder="Search CV shares" aria-label="Search CV shared records"></label><label class="select-wrap"><span class="sr-only">Filter by CV stage</span><select id="cvShareStageFilter" aria-label="Filter by CV stage"><option value="">All CV stages</option><option value="Not set">Not set</option><option>Shared with client</option><option>Awaiting feedback</option><option>Shortlisted</option><option>Not shortlisted</option><option>On hold</option><option>Withdrawn</option><option>Dropped</option><option>Blacklisted</option></select></label></div>
+  </section>
+  <div id="workspaceMessage" class="weekly-message" role="status" hidden></div>
+  <div id="candidateBulkActions" class="bulk-actions" hidden><span><strong id="selectedCandidateCount">0</strong> candidates selected</span><label>Set status<select id="bulkCandidateStage"></select></label><button id="updateSelectedCandidateStage" class="secondary-button" type="button">Update selected status</button><button id="clearCandidateSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCandidates" class="danger-button" type="button">Delete selected</button></div>
   <section class="tracker-view" id="interviewsView">
     <section class="candidate-panel">
       <div class="panel-heading"><div><h2>Interview Tracker</h2><p>Mark interviews completed only after they have taken place.</p></div><div class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="interviews" placeholder="Search candidates" aria-label="Search interview tracker"></label><button class="secondary-button" type="button" data-tracker-import="interviews">Upload interview data</button><button class="primary-button" type="button" data-add-candidate>+ Add candidate</button><button class="secondary-button" type="button" data-export>Excel export</button></div></div>
@@ -132,7 +146,7 @@
       </details>
     </section>
   </section>
-  <section class="tracker-view" id="cvsharesView" hidden>
+  <section class="tracker-view" id="cvsharesView">
     <section class="candidate-panel">
       <div class="panel-heading"><div><h2>CV Shared Tracker</h2><p>Review CV shares by date, recruiter, client, profile, share status, and shortlist/interview stage.</p></div><div class="filters"><button type="button" class="secondary-button" data-tracker-import="cvshares">Upload CV share data</button><button id="pasteCvShares" class="secondary-button" type="button">Paste rows</button><button id="addCvShare" class="primary-button" type="button">+ Add CV share</button></div></div>
       <div id="cvShareBulkActions" class="bulk-actions" hidden><span><strong id="selectedCvShareCount">0</strong> CV shares selected</span><label>Set CV stage<select id="bulkCvShareStage"></select></label><button id="updateSelectedCvShareStage" class="secondary-button" type="button">Update selected stage</button><button id="clearCvShareSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCvShares" class="danger-button" type="button">Delete selected</button></div>
@@ -204,6 +218,27 @@
     </div>
   </section>
   </section>
+  </div>
+  <aside class="hiring-analytics" aria-label="Hiring Analytics and Quick Actions">
+    <details id="hiringAnalyticsPanel" open>
+      <summary class="analytics-summary" aria-label="Hiring Analytics panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg>
+        <span class="analytics-title">Hiring Analytics</span>
+        <svg class="analytics-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </summary>
+      <div class="analytics-content">
+        <p class="analytics-note">CV share activity from the current filters</p>
+        <div id="hiringAnalyticsData" class="hiring-analytics-data" aria-live="polite"></div>
+        <section class="quick-actions" aria-labelledby="quickActionsTitle">
+          <h2 id="quickActionsTitle">Quick Actions</h2>
+          <button id="quickAddCvShare" type="button" class="quick-action-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add CV share</span></button>
+          <button id="quickImportCvShares" type="button" class="quick-action-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4"/><path d="M4 16v4h16v-4"/></svg><span>Upload CV share data</span></button>
+          <button id="quickPasteCvShares" type="button" class="quick-action-button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5h6M9 10h6M9 14h6M9 18h4"/></svg><span>Paste rows</span></button>
+        </section>
+      </div>
+    </details>
+  </aside>
+  </div>
   <footer><span>© <span class="brand-orange">Right Head</span> <span class="brand-blue">HR Consultants</span></span><a href="mailto:contact@righthead.in">Need help? Contact us</a></footer>
 </main>
 <datalist id="recruiterNames"></datalist>
@@ -268,6 +303,7 @@
       <label>Expected CTC<input name="expectedCtc" maxlength="100"></label><label>Notice period<input name="noticePeriod" maxlength="120"></label>
       <label>Phone<input name="phone" maxlength="50"></label><label>Email<input name="email" type="email" maxlength="254"></label>
       <label>CV stage<select name="cvStage"><option value="">Not set</option><option>Shared with client</option><option>Awaiting feedback</option><option>Shortlisted</option><option>Not shortlisted</option><option>On hold</option><option>Withdrawn</option><option>Dropped</option><option>Blacklisted</option></select></label>
+      <label class="full">Upload CV to detect stage<input id="cvStageCvFile" type="file" accept=".pdf,.doc,.docx,.txt,.md,.html"><small>Only an explicitly labeled stage/status is detected. The CV is read to suggest a stage, not saved; review or change the selection.</small><span id="cvStageCvStatus" role="status" aria-live="polite"></span></label>
       <label>Shortlisted date<input name="shortlistedAt" type="date"></label>
       <label>Selected date<input name="selectedAt" type="date"></label>
       <label>Offered date<input name="offeredAt" type="date"></label>
@@ -303,6 +339,6 @@
   </form>
 </dialog>
 <script src="/vendor/xlsx.full.min.js"></script>
-<script src="talent.js?v=20261207-compact-filter-controls"></script>
+<script src="talent.js?v=20261216-ats-analytics"></script>
 </body>
 </html>

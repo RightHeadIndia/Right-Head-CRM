@@ -5,25 +5,54 @@ const SIDEBAR_VISIBILITY_KEY = 'righthead-sidebar-hidden';
 function initSidebarToggle() {
   const button = $('#sidebarToggle');
   if (!button) return;
-  let hidden = false;
-  try { hidden = localStorage.getItem(SIDEBAR_VISIBILITY_KEY) === 'true'; } catch (_) {}
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(SIDEBAR_VISIBILITY_KEY) === 'true'; } catch (_) {}
   const apply = value => {
-    document.body.classList.toggle('talent-sidebar-hidden', value);
+    const desktop = window.matchMedia('(min-width: 1051px)').matches;
+    document.body.classList.toggle('talent-sidebar-collapsed', value && desktop);
+    document.body.classList.toggle('talent-sidebar-hidden', value && !desktop);
     button.setAttribute('aria-expanded', String(!value));
-    button.setAttribute('aria-label', value ? 'Show sidebar' : 'Hide sidebar');
-    button.title = value ? 'Show sidebar' : 'Hide sidebar';
-    const label = button.querySelector('.sidebar-toggle-label');
-    if (label) label.textContent = value ? 'Show sidebar' : 'Hide sidebar';
+    const actionLabel = value ? (desktop ? 'Expand sidebar' : 'Show sidebar') : (desktop ? 'Collapse sidebar' : 'Hide sidebar');
+    button.setAttribute('aria-label', actionLabel);
+    button.title = actionLabel;
+    const visibleLabel = button.querySelector('.sidebar-toggle-label');
+    if (visibleLabel) visibleLabel.textContent = value ? 'Show sidebar' : 'Hide sidebar';
   };
-  apply(hidden);
+  apply(collapsed);
   button.addEventListener('click', () => {
-    hidden = !document.body.classList.contains('talent-sidebar-hidden');
-    apply(hidden);
-    try { localStorage.setItem(SIDEBAR_VISIBILITY_KEY, String(hidden)); } catch (_) {}
+    collapsed = !collapsed;
+    apply(collapsed);
+    try { localStorage.setItem(SIDEBAR_VISIBILITY_KEY, String(collapsed)); } catch (_) {}
+  });
+  const breakpoint = window.matchMedia('(min-width: 1051px)');
+  if (breakpoint.addEventListener) breakpoint.addEventListener('change', () => apply(collapsed));
+  else breakpoint.addListener(() => apply(collapsed));
+  document.querySelectorAll('#tracker-tabs [data-tab]').forEach(tab => {
+    const label = tab.querySelector('span')?.textContent.trim();
+    if (label) { tab.title = label; tab.setAttribute('aria-label', label); }
   });
 }
 initSidebarToggle();
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+const notificationToggle = $('#notificationToggle');
+const notificationPanel = $('#notificationPanel');
+notificationToggle.addEventListener('click', () => {
+  notificationPanel.hidden = !notificationPanel.hidden;
+  notificationToggle.setAttribute('aria-expanded', String(!notificationPanel.hidden));
+});
+document.addEventListener('click', event => {
+  if (!event.target.closest('.topbar-notifications') && !notificationPanel.hidden) {
+    notificationPanel.hidden = true;
+    notificationToggle.setAttribute('aria-expanded', 'false');
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !notificationPanel.hidden) {
+    notificationPanel.hidden = true;
+    notificationToggle.setAttribute('aria-expanded', 'false');
+    notificationToggle.focus();
+  }
+});
 function debounce(callback, delay = 180) {
   let timer;
   return (...args) => { clearTimeout(timer); timer = setTimeout(() => callback(...args), delay); };
@@ -41,6 +70,8 @@ let importedSharePage = 0;
 let visibleCvSharePageIds = [];
 let visibleImportedSharePageIds = [];
 let busy = false;
+let cvStageDetectionSequence = 0;
+let cvStageManuallySelected = false;
 let talentRefreshPromise = null;
 let hasLoadedTalentWorkspace = false;
 let misRefreshSequence = 0;
@@ -183,7 +214,17 @@ function addGlobalRecruitmentFilters(params) {
 function renderSectionMetrics(selector, metrics) {
   const root = $(selector);
   if (!root) return;
-  root.innerHTML = metrics.map(([label, value]) => `<article class="mis-metric"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong></article>`).join('');
+  root.innerHTML = metrics.map(([label, value]) => `<article class="mis-metric">${metricIconMarkup(label)}<span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong></article>`).join('');
+}
+function metricIconMarkup(label) {
+  const key = String(label).toLowerCase();
+  const path = /interview|round/.test(key) ? '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h3m-3 3h7"/>'
+    : /cv|workbook|import|record/.test(key) ? '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8m-8 4h8"/>'
+      : /joined|offer|selected|completed/.test(key) ? '<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z"/><path d="m8 12 2.5 2.5L16 9"/>'
+        : /shortlist/.test(key) ? '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/>'
+          : /recruiter|candidate/.test(key) ? '<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>'
+            : '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/>';
+  return `<span class="kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24">${path}</svg></span>`;
 }
 function renderRecruitmentMis(report) {
   if (!report) return;
@@ -667,6 +708,18 @@ $('#selectAllCvShares').addEventListener('change', event => {
 $('#cvSharePrevPage').addEventListener('click', () => { cvSharePage = Math.max(0, cvSharePage - 1); renderCvShares(); });
 $('#cvShareNextPage').addEventListener('click', () => { cvSharePage++; renderCvShares(); });
 $('#clearCvShareSelection').addEventListener('click', () => { selectedCvShareIds.clear(); renderCvShares(); });
+$('#quickAddCvShare').addEventListener('click', () => {
+  document.querySelector('[data-tab="cvshares"]').click();
+  $('#addCvShare').click();
+});
+$('#quickImportCvShares').addEventListener('click', () => {
+  document.querySelector('[data-tab="cvshares"]').click();
+  document.querySelector('[data-tracker-import="cvshares"]').click();
+});
+$('#quickPasteCvShares').addEventListener('click', () => {
+  document.querySelector('[data-tab="cvshares"]').click();
+  $('#pasteCvShares').click();
+});
 $('#bulkCvShareStage').innerHTML = ['', ...CV_SHARE_STAGE_OPTIONS].map(stage => `<option value="${escapeHTML(stage)}">${escapeHTML(stage || 'Not set')}</option>`).join('');
 $('#updateSelectedCvShareStage').addEventListener('click', async event => {
   const ids = [...selectedCvShareIds]; if (!ids.length) return;
@@ -1202,6 +1255,16 @@ function renderCvShares() {
     ['Shortlisted', rows.filter(share => ['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI'].includes(cvShareStage(share))).length],
     ['Rejected', rows.filter(share => ['Rejected', 'Not shortlisted'].includes(cvShareStage(share))).length]
   ]);
+  const stageCounts = new Map(CV_SHARE_STAGE_REPORT_OPTIONS.map(stage => [stage, 0]));
+  rows.forEach(share => {
+    const stage = cvShareStage(share);
+    stageCounts.set(stage, (stageCounts.get(stage) || 0) + 1);
+  });
+  const visibleStages = [...stageCounts].filter(([, count]) => count > 0);
+  const maxStageCount = Math.max(1, ...visibleStages.map(([, count]) => count));
+  $('#hiringAnalyticsData').innerHTML = `<div class="analytics-total"><span>CV shares</span><strong>${rows.length}</strong></div>${visibleStages.length
+    ? `<p class="analytics-breakdown-title">CV shares by stage</p><div class="analytics-stage-list">${visibleStages.map(([stage, count]) => `<div class="analytics-stage" data-stage="${escapeHTML(stage)}" aria-label="${escapeHTML(stage)}: ${count} CV shares"><span class="analytics-stage-label">${escapeHTML(stage)}</span><strong class="analytics-stage-count">${count}</strong><span class="analytics-progress" aria-hidden="true"><span style="width:${Math.max(3, Math.round(count / maxStageCount * 100))}%"></span></span></div>`).join('')}</div>`
+    : '<p class="analytics-empty">No CV shares match the current filters.</p>'}`;
   const pageSize = 200, pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   cvSharePage = Math.min(cvSharePage, pageCount - 1);
   const pageRows = rows.slice(cvSharePage * pageSize, (cvSharePage + 1) * pageSize);
@@ -1547,7 +1610,7 @@ function renderRecruitmentTracker(report = trackerReport) {
   const range = currentTrackerRange();
   $('#trackerMetrics').innerHTML = TRACKER_METRIC_CARDS.map(card => {
     const active = activeTrackerMetric === card.key;
-    return `<button type="button" class="mis-metric tracker-metric-card${active ? ' is-active' : ''}" data-tracker-metric="${escapeHTML(card.key)}" aria-pressed="${active}"><span>${escapeHTML(card.label)}</span><strong>${escapeHTML(trackerCardValue(report, card.key))}</strong><small>${escapeHTML(active ? 'Hide linked records' : card.hint)} →</small></button>`;
+    return `<button type="button" class="mis-metric tracker-metric-card${active ? ' is-active' : ''}" data-tracker-metric="${escapeHTML(card.key)}" aria-pressed="${active}">${metricIconMarkup(card.label)}<span>${escapeHTML(card.label)}</span><strong>${escapeHTML(trackerCardValue(report, card.key))}</strong><small>${escapeHTML(active ? 'Hide linked records' : card.hint)} →</small></button>`;
   }).join('');
   renderTrackerMetricDetails(report, range);
   $('#trackerDataQuality').textContent = (report.dataQuality?.notes || []).filter(note => !note.startsWith('Joined counts use actual joining dates.')).join(' ');
@@ -1568,7 +1631,7 @@ function renderMisTrackerSummary(report = trackerReport) {
   $('#misTrackerDataQuality').textContent = (report.dataQuality?.notes || []).filter(note => !note.startsWith('Joined counts use actual joining dates.')).join(' ');
   $('#misTrackerMetrics').innerHTML = TRACKER_METRIC_CARDS.map(card => {
     const active = activeTrackerMetric === card.key;
-    return `<button type="button" class="mis-metric tracker-metric-card${active ? ' is-active' : ''}" data-tracker-metric="${escapeHTML(card.key)}" aria-pressed="${active}"><span>${escapeHTML(card.label)}</span><strong>${escapeHTML(trackerCardValue(report, card.key))}</strong><small>${escapeHTML(active ? 'Hide linked records' : card.hint)} →</small></button>`;
+    return `<button type="button" class="mis-metric tracker-metric-card${active ? ' is-active' : ''}" data-tracker-metric="${escapeHTML(card.key)}" aria-pressed="${active}">${metricIconMarkup(card.label)}<span>${escapeHTML(card.label)}</span><strong>${escapeHTML(trackerCardValue(report, card.key))}</strong><small>${escapeHTML(active ? 'Hide linked records' : card.hint)} →</small></button>`;
   }).join('');
   renderTrackerMetricDetails(report, range, '#misTrackerMetricDetails');
   const rows = report.rows || [];
@@ -1649,6 +1712,10 @@ function exportExcel() {
 }
 function openCvShareDialog(share) {
   const form = $('#cvShareForm'); form.reset(); $('#cvShareFormError').textContent = '';
+  cvStageDetectionSequence++;
+  $('#saveCvShare').disabled = false;
+  cvStageManuallySelected = false;
+  $('#cvStageCvStatus').textContent = '';
   form.elements.id.value = share?.id || '';
   $('#cvShareDialogTitle').textContent = share ? 'Edit CV share' : 'Add CV share';
   $('#saveCvShare').textContent = share ? 'Save changes' : 'Save CV share';
@@ -1659,6 +1726,7 @@ function openCvShareDialog(share) {
 }
 async function submitCvShare(event) {
   event.preventDefault();
+  if ($('#saveCvShare').disabled) return;
   const form = $('#cvShareForm'), values = Object.fromEntries(new FormData(form).entries()), id = values.id;
   delete values.id;
   const button = $('#saveCvShare'); button.disabled = true;
@@ -1670,6 +1738,39 @@ async function submitCvShare(event) {
   } catch (error) { $('#cvShareFormError').textContent = error.message; }
   finally { button.disabled = false; }
 }
+async function encodeCvFile(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  return btoa(binary);
+}
+$('#cvShareForm').elements.cvStage.addEventListener('change', () => { cvStageManuallySelected = true; });
+$('#cvStageCvFile').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const requestId = ++cvStageDetectionSequence;
+  const button = $('#saveCvShare'), status = $('#cvStageCvStatus');
+  cvStageManuallySelected = false;
+  button.disabled = true;
+  status.textContent = 'Reading CV for an explicit stage/status…';
+  try {
+    if (file.size > 10 * 1024 * 1024) throw new Error('CV files must be 10 MB or smaller.');
+    const result = await api('/ta-cv-shares/detect-stage', 'POST', { name: file.name, data: await encodeCvFile(file) });
+    if (requestId !== cvStageDetectionSequence) return;
+    if (result.stage) {
+      if (!cvStageManuallySelected) $('#cvShareForm').elements.cvStage.value = result.stage;
+      status.textContent = cvStageManuallySelected
+        ? `CV mentions “${result.stage}”; your manual selection was kept.`
+        : `Detected “${result.stage}”. Please review or change it before saving.`;
+    } else {
+      status.textContent = 'No single explicit CV stage/status was found; the current selection is unchanged.';
+    }
+  } catch (error) {
+    if (requestId === cvStageDetectionSequence) status.textContent = error.message;
+  } finally {
+    if (requestId === cvStageDetectionSequence) button.disabled = false;
+  }
+});
 function pastedShareDate(value) {
   const input = String(value || '').replace(/[\u200B\uFEFF]/g, '').trim();
   if (!input || /^[-–”?n/a]+$/i.test(input)) return '';
@@ -2113,7 +2214,7 @@ $('#filterYear').value = savedTalentViewState.year || '';
 $('#recruiterFilter').value = savedTalentViewState.recruiter || '';
 $('#dateSort').value = savedTalentViewState.sort === 'oldest' ? 'oldest' : 'newest';
 if (savedTalentViewState.misCompany) $('#misCompanyFilter').insertAdjacentHTML('beforeend', `<option value="${escapeHTML(savedTalentViewState.misCompany)}">${escapeHTML(savedTalentViewState.misCompany)}</option>`);
-activateTrackerTab(savedTalentViewState.tab || 'pipeline', false);
+activateTrackerTab(savedTalentViewState.tab || 'cvshares', false);
 document.querySelectorAll('[data-add-candidate]').forEach(button => button.addEventListener('click', addCandidate));
 document.querySelectorAll('[data-export]').forEach(button => button.addEventListener('click', exportExcel));
 document.querySelectorAll('[data-search]').forEach(input => input.addEventListener('input', debounce(() => { cvSharePage = 0; importedSharePage = 0; renderTrackers(); })));
@@ -2339,7 +2440,10 @@ $('#recruiterAccountForm').addEventListener('submit', async event => {
   finally { button.disabled = false; }
 });
 function applyTalentRole() {
-  if (talentSession?.role !== 'recruiter') return;
+  const isRecruiter = talentSession?.role === 'recruiter';
+  $('#profileName').textContent = talentSession?.recruiter?.name || 'Talent Acquisition';
+  $('#profileRole').textContent = isRecruiter ? 'Recruiter' : 'Administrator';
+  if (!isRecruiter) return;
   document.body.classList.add('recruiter-account');
   document.querySelector('.page-heading p').textContent = `Signed in as ${talentSession.recruiter?.name || 'recruiter'} — this workspace shows your assigned records.`;
   $('#importTracker').hidden = true;
