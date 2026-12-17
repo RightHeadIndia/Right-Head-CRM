@@ -7,11 +7,11 @@
 <title>Talent Acquisition | Right Head HR Consultants</title>
 <link rel="icon" type="image/png" href="Right head Logo.png">
 <script src="theme.js?v=20261216-ats-analytics"></script>
-<link rel="stylesheet" href="talent.css?v=20261216-ats-analytics">
+<link rel="stylesheet" href="talent.css?v=20261217-all-table-consistency">
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="/" aria-label="Right Head HR Consultants home"><img src="Right head Logo.png" alt="Right Head"><span><span class="brand-orange">RIGHT HEAD</span> <small class="brand-blue">HR CONSULTANTS</small></span></a>
+  <a class="brand" href="/" aria-label="Right Head HR Consultants home"><img src="Right head Logo.png" alt="Right Head"><span><span class="brand-orange">RIGHT HEAD</span><small class="brand-blue">HR CONSULTANTS</small></span></a>
   <nav aria-label="Workspace navigation">
     <button id="sidebarToggle" class="quiet-button sidebar-toggle" type="button" aria-controls="trackerSidebar" aria-expanded="true" title="Collapse sidebar"><span class="sidebar-toggle-icon" aria-hidden="true"><svg class="sidebar-icon-collapse" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 4v16M14 9l-3 3 3 3"/></svg><svg class="sidebar-icon-expand" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M9 4v16m2-7 3-3-3-3"/></svg></span><span class="sidebar-toggle-label">Hide sidebar</span></button>
     <a class="back-link" href="/">All workspaces</a>
@@ -76,6 +76,24 @@
     <button id="clearDateFilters" class="secondary-button" type="button">Clear filters</button>
     <div id="cvSharedFilterControls" hidden><label class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" data-search="cvshares" placeholder="Search CV shares" aria-label="Search CV shared records"></label><label class="select-wrap"><span class="sr-only">Filter by CV stage</span><select id="cvShareStageFilter" aria-label="Filter by CV stage"><option value="">All CV stages</option><option value="Not set">Not set</option><option>Shared with client</option><option>Awaiting feedback</option><option>Shortlisted</option><option>Not shortlisted</option><option>On hold</option><option>Withdrawn</option><option>Dropped</option><option>Blacklisted</option></select></label></div>
   </section>
+  <aside class="hiring-analytics" aria-label="Hiring Analytics and Quick Actions">
+    <details id="hiringAnalyticsPanel" open>
+      <summary class="analytics-summary" aria-label="Hiring Analytics panel">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg>
+        <span class="analytics-title">Hiring Analytics</span>
+        <svg class="analytics-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </summary>
+      <div class="analytics-content">
+        <div id="hiringAnalyticsData" class="hiring-analytics-data" aria-live="polite"></div>
+        <section class="quick-actions" aria-labelledby="quickActionsTitle">
+          <h2 id="quickActionsTitle">Quick Actions</h2>
+          <button id="quickAddCvShare" type="button" class="quick-action-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add CV share</span></button>
+          <button id="quickImportCvShares" type="button" class="quick-action-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4"/><path d="M4 16v4h16v-4"/></svg><span>Upload CV share data</span></button>
+          <button id="quickPasteCvShares" type="button" class="quick-action-button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5h6M9 10h6M9 14h6M9 18h4"/></svg><span>Paste rows</span></button>
+        </section>
+      </div>
+    </details>
+  </aside>
   <div id="workspaceMessage" class="weekly-message" role="status" hidden></div>
   <div id="candidateBulkActions" class="bulk-actions" hidden><span><strong id="selectedCandidateCount">0</strong> candidates selected</span><label>Set status<select id="bulkCandidateStage"></select></label><button id="updateSelectedCandidateStage" class="secondary-button" type="button">Update selected status</button><button id="clearCandidateSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCandidates" class="danger-button" type="button">Delete selected</button></div>
   <section class="tracker-view" id="interviewsView">
@@ -101,7 +119,7 @@
   </section>
   <section class="tracker-view" id="weeklyView" hidden>
     <section class="candidate-panel recruitment-tracker-panel">
-      <div class="panel-heading"><div><h2>Recruitment Tracker</h2><p>Actuals come from dated CV shares, completed interviews and recorded application outcomes. Reporting days are Monday to Saturday.</p></div></div>
+      <div class="panel-heading"><div><h2>Recruitment Tracker</h2></div></div>
       <div class="tracker-period-switch" role="tablist" aria-label="Recruitment reporting period">
         <button type="button" role="tab" aria-selected="true" data-tracker-period="weekly">Weekly Tracker</button>
         <button type="button" role="tab" aria-selected="false" data-tracker-period="monthly">Monthly Tracker</button>
@@ -200,7 +218,7 @@
   <section class="tracker-view" id="pipelineView" hidden>
   <section class="candidate-panel">
     <div class="panel-heading">
-      <div><h2>All Candidates</h2><p>Search and update candidates across every stage. Expand Details to see the full record and history.</p></div>
+      <div><h2>All Candidates</h2></div>
       <div class="filters">
         <label class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search candidates" aria-label="Search candidates"></label>
         <label class="select-wrap"><span class="sr-only">Filter by stage</span><select id="stageFilter"><option value="">All stages</option></select></label>
@@ -219,25 +237,6 @@
   </section>
   </section>
   </div>
-  <aside class="hiring-analytics" aria-label="Hiring Analytics and Quick Actions">
-    <details id="hiringAnalyticsPanel" open>
-      <summary class="analytics-summary" aria-label="Hiring Analytics panel">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-5 5"/></svg>
-        <span class="analytics-title">Hiring Analytics</span>
-        <svg class="analytics-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-      </summary>
-      <div class="analytics-content">
-        <p class="analytics-note">CV share activity from the current filters</p>
-        <div id="hiringAnalyticsData" class="hiring-analytics-data" aria-live="polite"></div>
-        <section class="quick-actions" aria-labelledby="quickActionsTitle">
-          <h2 id="quickActionsTitle">Quick Actions</h2>
-          <button id="quickAddCvShare" type="button" class="quick-action-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add CV share</span></button>
-          <button id="quickImportCvShares" type="button" class="quick-action-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4"/><path d="M4 16v4h16v-4"/></svg><span>Upload CV share data</span></button>
-          <button id="quickPasteCvShares" type="button" class="quick-action-button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5h6M9 10h6M9 14h6M9 18h4"/></svg><span>Paste rows</span></button>
-        </section>
-      </div>
-    </details>
-  </aside>
   </div>
   <footer><span>© <span class="brand-orange">Right Head</span> <span class="brand-blue">HR Consultants</span></span><a href="mailto:contact@righthead.in">Need help? Contact us</a></footer>
 </main>
@@ -247,7 +246,7 @@
     <div class="dialog-heading"><div><span class="eyebrow">RECRUITER ACCESS</span><h2 id="recruiterAccountTitle">Set recruiter login</h2><p>Give this recruiter a personal email and password for their own Talent Acquisition data.</p></div><button type="button" class="close-button" data-close-recruiter-account aria-label="Close dialog">×</button></div>
     <input id="recruiterAccountId" type="hidden">
     <label>Work email<input id="recruiterAccountEmail" type="email" required autocomplete="off"></label>
-    <label style="margin-top:10px">Temporary password<input id="recruiterAccountPassword" type="password" required minlength="12" maxlength="256" autocomplete="new-password"><small>12–256 characters. Share it with the recruiter securely.</small></label>
+    <label>Temporary password<input id="recruiterAccountPassword" type="password" required minlength="12" maxlength="256" autocomplete="new-password"><small>12–256 characters. Share it with the recruiter securely.</small></label>
     <div id="recruiterAccountError" class="form-error" role="alert"></div>
     <div class="dialog-actions"><button type="button" class="secondary-button" data-close-recruiter-account>Cancel</button><button id="saveRecruiterAccount" type="submit" class="primary-button">Save login</button></div>
   </form>
@@ -339,6 +338,6 @@
   </form>
 </dialog>
 <script src="/vendor/xlsx.full.min.js"></script>
-<script src="talent.js?v=20261216-ats-analytics"></script>
+<script src="talent.js?v=20261217-section-analytics"></script>
 </body>
 </html>

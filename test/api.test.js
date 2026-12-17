@@ -138,6 +138,67 @@ test('candidate pipeline supports validation, updates, and deletion', async () =
   cookie = crmLogin.headers.get('set-cookie').split(';')[0];
 });
 
+test('recruiter candidate access follows the primary recruiter assignment', async () => {
+  const adminLogin = await call('POST', '/api/auth/login', {
+    product: 'talent', email: 'avvni.sharrma@righthead.in', password: TALENT_PASSWORD
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminCookie = adminLogin.headers.get('set-cookie').split(';')[0];
+  cookie = adminCookie;
+
+  const password = 'recruiter-isolation-password-123';
+  const addRecruiter = async (name, email) => {
+    const created = await call('POST', '/api/ta-recruiters', { name });
+    assert.equal(created.status, 200);
+    assert.equal((await call('PUT', `/api/ta-recruiters/${created.json.id}/account`, { email, password })).status, 200);
+    return { ...created.json, email };
+  };
+  const primary = await addRecruiter('Exclusive Primary Recruiter', 'exclusive-primary@example.test');
+  const activityOnly = await addRecruiter('Exclusive Activity Recruiter', 'exclusive-activity@example.test');
+  const created = await call('POST', '/api/candidates', {
+    name: 'Exclusive Ownership Candidate',
+    role: 'Engineer',
+    email: 'exclusive-ownership@example.test',
+    recruiter: primary.name,
+    stage: 'Interview',
+    interviews: [{
+      id: 'activity-only-interview',
+      date: '2025-02-03',
+      company: 'Exclusive Test Company',
+      role: 'Engineer',
+      recruiter: activityOnly.name
+    }]
+  });
+  assert.equal(created.status, 200);
+
+  const secondaryLogin = await call('POST', '/api/auth/login', {
+    product: 'talent', email: activityOnly.email, password
+  });
+  assert.equal(secondaryLogin.status, 200);
+  cookie = secondaryLogin.headers.get('set-cookie').split(';')[0];
+  const secondaryCandidates = await call('GET', '/api/candidates');
+  assert.equal(secondaryCandidates.status, 200);
+  assert.equal(secondaryCandidates.json.some(candidate => candidate.id === created.json.id), false);
+  assert.equal((await call('PUT', `/api/candidates/${created.json.id}`, { stage: 'Offer' })).status, 404);
+  assert.equal((await call('DELETE', `/api/candidates/${created.json.id}`)).status, 404);
+
+  const primaryLogin = await call('POST', '/api/auth/login', {
+    product: 'talent', email: primary.email, password
+  });
+  assert.equal(primaryLogin.status, 200);
+  cookie = primaryLogin.headers.get('set-cookie').split(';')[0];
+  const primaryCandidates = await call('GET', '/api/candidates');
+  const ownedCandidate = primaryCandidates.json.find(candidate => candidate.id === created.json.id);
+  assert.ok(ownedCandidate);
+  assert.equal(ownedCandidate.interviews[0].recruiter, activityOnly.name);
+  const updated = await call('PUT', `/api/candidates/${created.json.id}`, {
+    interviews: [{ ...ownedCandidate.interviews[0], completedAt: '2025-02-04' }]
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.json.interviews[0].recruiter, activityOnly.name);
+  cookie = adminCookie;
+});
+
 test('CV share pipeline stage validates and persists', async () => {
   const talentLogin = await call('POST', '/api/auth/login', {
     product: 'talent', email: 'avvni.sharrma@righthead.in', password: TALENT_PASSWORD

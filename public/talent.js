@@ -82,6 +82,16 @@ let activeTrackerMetric = '';
 const TALENT_VIEW_STATE_KEY = 'right-head-talent-view-state';
 const TALENT_SCROLL_STATE_KEY = 'right-head-talent-scroll-y';
 const TRACKER_TABS = ['pipeline', 'cvshares', 'interviews', 'offers', 'joined', 'weekly', 'recruiters', 'importhistory'];
+const HIRING_ANALYTICS_SECTIONS = {
+  pipeline: '#candidateSectionMetrics',
+  cvshares: '#cvShareSectionMetrics',
+  interviews: '#interviewSectionMetrics',
+  offers: '#shortlistedSectionMetrics',
+  joined: '#joinedSectionMetrics',
+  weekly: '#trackerMetrics',
+  recruiters: '#recruiterAnalyticsMetrics',
+  importhistory: '#importHistoryMetrics'
+};
 const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'];
 const CV_SHARE_STAGE_REPORT_OPTIONS = ['Not set', ...CV_SHARE_STAGE_OPTIONS];
 const cvShareStage = share => CV_SHARE_STAGE_OPTIONS.includes(String(share.cvStage || '').trim()) ? String(share.cvStage).trim() : 'Not set';
@@ -215,6 +225,30 @@ function renderSectionMetrics(selector, metrics) {
   const root = $(selector);
   if (!root) return;
   root.innerHTML = metrics.map(([label, value]) => `<article class="mis-metric">${metricIconMarkup(label)}<span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong></article>`).join('');
+  renderHiringAnalytics();
+}
+function renderHiringAnalytics() {
+  const activeTab = $('#tracker-tabs [data-tab][aria-selected="true"]')?.dataset.tab || 'pipeline';
+  const metricsRoot = $(HIRING_ANALYTICS_SECTIONS[activeTab] || HIRING_ANALYTICS_SECTIONS.pipeline);
+  const analytics = $('#hiringAnalyticsData');
+  if (!metricsRoot || !analytics) return;
+  const metrics = Array.from(metricsRoot.children).map(card => ({
+    label: card.querySelector('span:not(.kpi-icon)')?.textContent.trim(),
+    value: card.querySelector('strong')?.textContent.trim()
+  })).filter(metric => metric.label && metric.value);
+  if (!metrics.length) {
+    analytics.replaceChildren();
+    return;
+  }
+  const [primary, ...secondary] = metrics;
+  const visibleMetrics = secondary.slice(0, 6);
+  const maxValue = Math.max(1, ...visibleMetrics.map(metric => Number.parseFloat(metric.value.replace(/,/g, '')) || 0));
+  analytics.innerHTML = `<div class="analytics-total"><span>${escapeHTML(primary.label)}</span><strong>${escapeHTML(primary.value)}</strong></div>${visibleMetrics.length
+    ? `<div class="analytics-stage-list">${visibleMetrics.map(metric => {
+      const value = Number.parseFloat(metric.value.replace(/,/g, '')) || 0;
+      const width = Math.max(3, Math.round(value / maxValue * 100));
+      return `<div class="analytics-stage" data-stage="${escapeHTML(metric.label)}" aria-label="${escapeHTML(metric.label)}: ${escapeHTML(metric.value)}"><span class="analytics-stage-label">${escapeHTML(metric.label)}</span><strong class="analytics-stage-count">${escapeHTML(metric.value)}</strong><span class="analytics-progress" aria-hidden="true"><span style="width:${width}%"></span></span></div>`;
+    }).join('')}</div>` : ''}`;
 }
 function metricIconMarkup(label) {
   const key = String(label).toLowerCase();
@@ -466,8 +500,9 @@ function render() {
   const stage = $('#stageFilter').value;
   const visible = candidates.filter(item => [item.name, item.role, item.email, item.phone, item.source, item.company, item.recruiter, item.contactDetails, item.notes, item.feedback, item.remarks].some(value => String(value || '').toLowerCase().includes(query)) && (!stage || item.stage === stage) && candidateMatchesDateFilter(item) && candidateMatchesRecruiter(item))
     .sort((a, b) => compareDates(candidateDate(a), candidateDate(b)));
+  const interviewCandidates = visible.filter(item => candidateInterviewEntries(item).length > 0);
   renderSectionMetrics('#candidateSectionMetrics', [
-    ['Candidates', visible.length],
+    ['Candidates', interviewCandidates.length],
     ['Shortlisted', visible.filter(item => item.stage === 'Shortlisted').length],
     ['In interview', visible.filter(item => item.stage === 'Interview').length],
     ['Joined', visible.filter(item => item.stage === 'Joined').length]
@@ -489,6 +524,7 @@ function render() {
   $('#noResults').hidden = isEmpty || visible.length > 0;
   $('#candidateRows').closest('table').hidden = isEmpty || visible.length === 0;
   renderTrackers();
+  if ($('#tracker-tabs [data-tab][aria-selected="true"]')?.dataset.tab === 'recruiters') renderRecruiterAnalytics();
 }
 async function loadCandidates() {
   showError('');
@@ -1142,13 +1178,16 @@ function renderRecruiterAnalytics() {
     });
   });
   const rows = [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
-  const selectedRecruiter = $('#recruiterFilter')?.value || '';
+  const selectedRecruiter = ($('#tracker-tabs [data-tab="recruiters"][aria-selected="true"]')
+    ? $('#misRecruiterFilter')?.value
+    : $('#recruiterFilter')?.value) || '';
   const visibleRows = selectedRecruiter
     ? rows.filter(row => row.name.toLocaleLowerCase() === selectedRecruiter.toLocaleLowerCase())
     : rows;
   const totals = visibleRows.reduce((sum, row) => ({ cvShares: sum.cvShares + row.cvShares, profiles: sum.profiles + row.profiles.size, shortlisted: sum.shortlisted + row.shortlisted.size, interviews: sum.interviews + row.interviews, selected: sum.selected + row.selected.size, rejected: sum.rejected + row.rejected.size }), { cvShares: 0, profiles: 0, shortlisted: 0, interviews: 0, selected: 0, rejected: 0 });
   const metricCards = [['CVs shared', totals.cvShares], ['Profiles shared', totals.profiles], ['Shortlisted', totals.shortlisted], ['Interviews conducted', totals.interviews], ['Selected / offered', totals.selected], ['Rejected', totals.rejected]];
   $('#recruiterAnalyticsMetrics').innerHTML = metricCards.map(([label, value]) => `<article class="recruiter-analytics-metric"><span>${label}</span><strong>${value}</strong></article>`).join('');
+  renderHiringAnalytics();
   if (!rows.length || !visibleRows.length) { $('#recruiterAnalytics').innerHTML = `<div class="empty-state compact"><strong>${selectedRecruiter ? 'No activity for this recruiter in the selected period' : 'No recruiter records yet'}</strong><p>${selectedRecruiter ? 'Change the date filters or choose another recruiter.' : 'Assign recruiters to candidates or CV shares to start building recruiter-wise totals.'}</p></div>`; renderRecruiterWeekly(visibleRows); renderRecruiterMonthly(visibleRows); return; }
   const metrics = [['CV shares', 'cvShares'], ['Shortlisted', 'shortlisted'], ['Interviews conducted', 'interviews'], ['Selected', 'selected'], ['Rejected', 'rejected']];
   const maxByMetric = Object.fromEntries(metrics.map(([, key]) => [key, Math.max(1, ...visibleRows.map(row => key === 'shortlisted' || key === 'selected' || key === 'rejected' ? row[key].size : key === 'interviews' ? row.interviews : row.cvShares))]));
@@ -1255,16 +1294,6 @@ function renderCvShares() {
     ['Shortlisted', rows.filter(share => ['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI'].includes(cvShareStage(share))).length],
     ['Rejected', rows.filter(share => ['Rejected', 'Not shortlisted'].includes(cvShareStage(share))).length]
   ]);
-  const stageCounts = new Map(CV_SHARE_STAGE_REPORT_OPTIONS.map(stage => [stage, 0]));
-  rows.forEach(share => {
-    const stage = cvShareStage(share);
-    stageCounts.set(stage, (stageCounts.get(stage) || 0) + 1);
-  });
-  const visibleStages = [...stageCounts].filter(([, count]) => count > 0);
-  const maxStageCount = Math.max(1, ...visibleStages.map(([, count]) => count));
-  $('#hiringAnalyticsData').innerHTML = `<div class="analytics-total"><span>CV shares</span><strong>${rows.length}</strong></div>${visibleStages.length
-    ? `<p class="analytics-breakdown-title">CV shares by stage</p><div class="analytics-stage-list">${visibleStages.map(([stage, count]) => `<div class="analytics-stage" data-stage="${escapeHTML(stage)}" aria-label="${escapeHTML(stage)}: ${count} CV shares"><span class="analytics-stage-label">${escapeHTML(stage)}</span><strong class="analytics-stage-count">${count}</strong><span class="analytics-progress" aria-hidden="true"><span style="width:${Math.max(3, Math.round(count / maxStageCount * 100))}%"></span></span></div>`).join('')}</div>`
-    : '<p class="analytics-empty">No CV shares match the current filters.</p>'}`;
   const pageSize = 200, pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   cvSharePage = Math.min(cvSharePage, pageCount - 1);
   const pageRows = rows.slice(cvSharePage * pageSize, (cvSharePage + 1) * pageSize);
@@ -1567,6 +1596,16 @@ function trackerMetricCount(report, metric, recruiter = '') {
   if (Number.isFinite(Number(summaryValue))) return Number(summaryValue);
   return (report?.activities || []).filter(event => event.metric === metric).length;
 }
+function trackerCvAchievementMarkup(report) {
+  const rows = report?.rows || [];
+  if (!rows.some(row => Number.isInteger(row.cvTarget))) return '';
+  const target = Number(report.summary?.cvTarget);
+  if (!Number.isFinite(target) || target <= 0) return '';
+  const actual = trackerMetricCount(report, 'cvShared');
+  const percentage = Math.round(actual / target * 100);
+  const chartPercentage = Math.min(100, Math.max(0, percentage));
+  return `<div class="tracker-achievement-pie" style="--achievement:${chartPercentage}%" role="img" aria-label="${percentage}% of CV share target achieved" title="${actual} of ${target} CV shares"><span>${percentage}%</span></div>`;
+}
 function openLinkedTrackerTab(targetTab, searchValue = '') {
   const recruiter = $('#trackerRecruiterFilter')?.value || '';
   if (talentSession?.role !== 'recruiter' && recruiter && $('#recruiterFilter')) {
@@ -1610,10 +1649,11 @@ function renderRecruitmentTracker(report = trackerReport) {
   const range = currentTrackerRange();
   $('#trackerMetrics').innerHTML = TRACKER_METRIC_CARDS.map(card => {
     const active = activeTrackerMetric === card.key;
-    return `<button type="button" class="mis-metric tracker-metric-card${active ? ' is-active' : ''}" data-tracker-metric="${escapeHTML(card.key)}" aria-pressed="${active}">${metricIconMarkup(card.label)}<span>${escapeHTML(card.label)}</span><strong>${escapeHTML(trackerCardValue(report, card.key))}</strong><small>${escapeHTML(active ? 'Hide linked records' : card.hint)} →</small></button>`;
+    const icon = card.key === 'cvShared' ? trackerCvAchievementMarkup(report) || metricIconMarkup(card.label) : metricIconMarkup(card.label);
+    return `<button type="button" class="mis-metric tracker-metric-card${active ? ' is-active' : ''}" data-tracker-metric="${escapeHTML(card.key)}" aria-pressed="${active}">${icon}<span>${escapeHTML(card.label)}</span><strong>${escapeHTML(trackerCardValue(report, card.key))}</strong><small>${escapeHTML(active ? 'Hide linked records' : card.hint)} →</small></button>`;
   }).join('');
   renderTrackerMetricDetails(report, range);
-  $('#trackerDataQuality').textContent = (report.dataQuality?.notes || []).filter(note => !note.startsWith('Joined counts use actual joining dates.')).join(' ');
+  $('#trackerDataQuality').textContent = '';
   const rows = report.rows || [];
   $('#trackerRows').innerHTML = rows.map(row => `<tr><th scope="row">${escapeHTML(row.recruiter)}</th><td>${cvTargetMarkup(row, row.cvTarget)}</td><td>${trackerMetricCount(report, 'cvShortlisted', row.recruiter)}</td><td>${trackerMetricCount(report, 'interviewShortlisted', row.recruiter)}</td><td>${trackerMetricCount(report, 'interviewsConducted', row.recruiter)}</td><td>${trackerMetricCount(report, 'selected', row.recruiter)} / ${trackerMetricCount(report, 'offered', row.recruiter)}</td><td>${trackerMetricCount(report, 'cvRejected', row.recruiter)}</td><td>${trackerMetricCount(report, 'interviewRejected', row.recruiter)}</td></tr>`).join('');
   $('#trackerTotals').innerHTML = `<tr><th scope="row">Overall totals</th><td>${cvTargetMarkup({ cvShared: report.summary.cvShared }, rows.some(row => Number.isInteger(row.cvTarget)) ? report.summary.cvTarget : null)}</td><td>${trackerMetricCount(report, 'cvShortlisted')}</td><td>${trackerMetricCount(report, 'interviewShortlisted')}</td><td>${trackerMetricCount(report, 'interviewsConducted')}</td><td>${trackerMetricCount(report, 'selected')} / ${trackerMetricCount(report, 'offered')}</td><td>${trackerMetricCount(report, 'cvRejected')}</td><td>${trackerMetricCount(report, 'interviewRejected')}</td></tr>`;
@@ -1623,21 +1663,25 @@ function renderRecruitmentTracker(report = trackerReport) {
   renderTrackerBreakdown(report, range);
   if (trackerPeriod === 'weekly') $('#trackerWeekRange').textContent = `${trackerDateLabel(range.startDate)} – ${trackerDateLabel(range.endDate)}`;
   else $('#trackerMonthRange').textContent = `${trackerDateLabel(range.startDate)} – ${trackerDateLabel(range.endDate)}`;
+  renderHiringAnalytics();
 }
 function renderMisTrackerSummary(report = trackerReport) {
   if (!report || !$('#misTrackerMetrics')) return;
   const range = currentTrackerRange();
   syncMisControlsFromTracker();
-  $('#misTrackerDataQuality').textContent = (report.dataQuality?.notes || []).filter(note => !note.startsWith('Joined counts use actual joining dates.')).join(' ');
+  $('#misTrackerDataQuality').textContent = '';
   $('#misTrackerMetrics').innerHTML = TRACKER_METRIC_CARDS.map(card => {
     const active = activeTrackerMetric === card.key;
-    return `<button type="button" class="mis-metric tracker-metric-card${active ? ' is-active' : ''}" data-tracker-metric="${escapeHTML(card.key)}" aria-pressed="${active}">${metricIconMarkup(card.label)}<span>${escapeHTML(card.label)}</span><strong>${escapeHTML(trackerCardValue(report, card.key))}</strong><small>${escapeHTML(active ? 'Hide linked records' : card.hint)} →</small></button>`;
+    const icon = card.key === 'cvShared' ? trackerCvAchievementMarkup(report) || metricIconMarkup(card.label) : metricIconMarkup(card.label);
+    return `<button type="button" class="mis-metric tracker-metric-card${active ? ' is-active' : ''}" data-tracker-metric="${escapeHTML(card.key)}" aria-pressed="${active}">${icon}<span>${escapeHTML(card.label)}</span><strong>${escapeHTML(trackerCardValue(report, card.key))}</strong><small>${escapeHTML(active ? 'Hide linked records' : card.hint)} →</small></button>`;
   }).join('');
   renderTrackerMetricDetails(report, range, '#misTrackerMetricDetails');
   const rows = report.rows || [];
   $('#misTrackerRows').innerHTML = rows.map(row => `<tr><th scope="row">${escapeHTML(row.recruiter)}</th><td>${cvTargetMarkup(row, row.cvTarget)}</td><td>${trackerMetricCount(report, 'cvShortlisted', row.recruiter)}</td><td>${trackerMetricCount(report, 'interviewShortlisted', row.recruiter)}</td><td>${trackerMetricCount(report, 'interviewsConducted', row.recruiter)}</td><td>${trackerMetricCount(report, 'selected', row.recruiter)} / ${trackerMetricCount(report, 'offered', row.recruiter)}</td><td>${trackerMetricCount(report, 'cvRejected', row.recruiter)}</td><td>${trackerMetricCount(report, 'interviewRejected', row.recruiter)}</td></tr>`).join('');
   $('#misTrackerTotals').innerHTML = `<tr><th scope="row">Overall totals</th><td>${cvTargetMarkup({ cvShared: report.summary.cvShared }, rows.some(row => Number.isInteger(row.cvTarget)) ? report.summary.cvTarget : null)}</td><td>${trackerMetricCount(report, 'cvShortlisted')}</td><td>${trackerMetricCount(report, 'interviewShortlisted')}</td><td>${trackerMetricCount(report, 'interviewsConducted')}</td><td>${trackerMetricCount(report, 'selected')} / ${trackerMetricCount(report, 'offered')}</td><td>${trackerMetricCount(report, 'cvRejected')}</td><td>${trackerMetricCount(report, 'interviewRejected')}</td></tr>`;
   $('#misTrackerEmpty').hidden = rows.length > 0;
+  if ($('#tracker-tabs [data-tab="recruiters"][aria-selected="true"]')) renderRecruiterAnalytics();
+  renderHiringAnalytics();
 }
 function syncMisControlsFromTracker() {
   if (!$('#misWeekStart')) return;
@@ -2199,6 +2243,8 @@ function activateTrackerTab(selected, persist = true) {
   $('#cvSharedFilterControls').hidden = active !== 'cvshares';
   $('#cvShareBulkActions').hidden = selectedCvShareIds.size === 0 || active !== 'cvshares';
   syncSelectionUI();
+  if (active === 'recruiters') renderRecruiterAnalytics();
+  else renderHiringAnalytics();
   if (persist) saveTalentViewState({ tab: active });
 }
 document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {

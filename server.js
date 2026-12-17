@@ -199,12 +199,7 @@ function recruiterAccount(db, req) {
 function recruiterOwns(candidate, recruiterName) {
   const key = String(recruiterName || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
   if (!key) return false;
-  const assignments = [
-    candidate?.recruiter,
-    ...(Array.isArray(candidate?.interviews) ? candidate.interviews.map(row => row?.recruiter) : []),
-    ...(Array.isArray(candidate?.statusHistory) ? candidate.statusHistory.map(event => event?.recruiter) : [])
-  ];
-  return assignments.some(name => String(name || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase() === key);
+  return String(candidate?.recruiter || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase() === key;
 }
 function scopedCandidate(candidate, recruiterName) {
   const key = String(recruiterName || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
@@ -844,7 +839,7 @@ app.get('/api/candidates', asyncRoute(async (req, res) => {
     for (const event of candidate.statusHistory || []) if (LEGACY_CANDIDATE_STAGES[event.stage]) { event.stage = LEGACY_CANDIDATE_STAGES[event.stage]; migrated = true; }
   }
   if (migrated) { save(db); await flush(database); }
-  const visible = account ? candidates.filter(row => recruiterOwns(row, account.name)).map(row => scopedCandidate(row, account.name)) : candidates;
+  const visible = account ? candidates.filter(row => recruiterOwns(row, account.name)) : candidates;
   res.json(visible.slice().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))));
 }));
 
@@ -970,16 +965,16 @@ app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
   if (account && !recruiterOwns(candidate, account.name)) return res.status(404).json({ error: 'not found' });
   const result = cleanCandidateInput(account ? { ...req.body, recruiter: account.name } : req.body, true);
   if (result.error) return res.status(400).json({ error: result.error });
-  if (account) (result.clean.interviews || []).forEach(interview => { interview.recruiter = account.name; });
   if (!Object.keys(result.clean).length) return res.status(400).json({ error: 'candidate changes are required' });
   if (Array.isArray(result.clean.interviews)) {
     const previous = candidate.interviews || [];
     const usedIds = new Set();
     result.clean.interviews = result.clean.interviews.map((interview, index) => {
-      const existingId = previous.some(item => item.id === interview.id) ? interview.id : previous[index]?.id;
+      const existingInterview = (interview.id && previous.find(item => item.id === interview.id)) || (!interview.id && previous[index]);
+      const existingId = existingInterview?.id;
       const id = existingId && !usedIds.has(existingId) ? existingId : uid();
       usedIds.add(id);
-      return { ...interview, id };
+      return { ...interview, ...(account ? { recruiter: existingInterview?.recruiter || account.name } : {}), id };
     });
   }
   if (result.clean.stage && result.clean.stage !== candidate.stage) {

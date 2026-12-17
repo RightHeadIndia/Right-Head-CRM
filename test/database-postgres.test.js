@@ -5,12 +5,19 @@ const crypto = require('node:crypto');
 class FakePool {
   static records = new Map();
   static metadata = new Map();
+  static failNextConnection = false;
+  static failNextRead = false;
+  static lastReleaseError = null;
 
   constructor() {}
   on() {}
   async end() {}
   async query(sql, values = []) {
     const query = sql.trim().replace(/\s+/g, ' ');
+    if (query.startsWith('SELECT collection, id, version, data FROM public.records') && FakePool.failNextRead) {
+      FakePool.failNextRead = false;
+      throw new Error('Connection terminated unexpectedly');
+    }
     if (query === 'SELECT 1' || query.startsWith('CREATE TABLE')) return { rows: [], rowCount: 0 };
     if (query === 'SELECT v FROM public.meta WHERE k = $1') {
       const value = FakePool.metadata.get(values[0]);
@@ -34,6 +41,10 @@ class FakeClient {
   async query(sql, values = []) {
     const query = sql.trim().replace(/\s+/g, ' ');
     if (query === 'BEGIN') {
+      if (FakePool.failNextConnection) {
+        FakePool.failNextConnection = false;
+        throw new Error('Connection terminated unexpectedly');
+      }
       this.records = new Map([...FakePool.records].map(([key, value]) => [key, { ...value }]));
       return { rows: [], rowCount: 0 };
     }
@@ -75,14 +86,14 @@ class FakeClient {
     }
     throw new Error(`Unexpected fake client query: ${query}`);
   }
-  release() {}
+  release(error) { FakePool.lastReleaseError = error || null; }
 }
 
 const pg = require('pg');
 pg.Pool = FakePool;
 process.env.DATABASE_URL = 'postgres://test:test@localhost/test';
 process.env.CRM_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
-const { openDatabase, readDatabase, writeDatabase, flush, closeDatabase, postgresConnectionOptions } = require('../lib/database-postgres');
+const { openDatabase, readDatabase, readFreshDatabase, writeDatabase, flush, closeDatabase, postgresConnectionOptions } = require('../lib/database-postgres');
 
 test('PostgreSQL SSL settings respect connection-string modes without the pg config conflict', () => {
   const current = postgresConnectionOptions('postgresql://user:pass@db.example.test/app?sslmode=require&channel_binding=require', '');
@@ -157,6 +168,47 @@ test('PostgreSQL adapter refreshes after a conflict and accepts a later write', 
     if (verification) await closeDatabase(verification);
     if (stale) await closeDatabase(stale);
     await closeDatabase(first);
+  }
+});
+
+test('PostgreSQL adapter recovers its snapshot after a terminated connection', async () => {
+  FakePool.records = new Map();
+  FakePool.metadata = new Map();
+  FakePool.lastReleaseError = null;
+  const database = await openDatabase();
+  try {
+    const interrupted = readDatabase(database);
+    interrupted.clients.push({ id: 'interrupted-client', name: 'Not persisted' });
+    writeDatabase(database, interrupted);
+    FakePool.failNextConnection = true;
+    await assert.rejects(flush(database), /Connection terminated unexpectedly/);
+    assert.match(FakePool.lastReleaseError.message, /Connection terminated unexpectedly/);
+    assert.deepEqual(readDatabase(database).clients, []);
+
+    const retry = readDatabase(database);
+    retry.clients.push({ id: 'retry-client', name: 'Persisted after reconnect' });
+    writeDatabase(database, retry);
+    await flush(database);
+    assert.deepEqual(readDatabase(database).clients, [
+      { id: 'retry-client', name: 'Persisted after reconnect' }
+    ]);
+  } finally {
+    await closeDatabase(database);
+  }
+});
+
+test('PostgreSQL adapter retries a read after a terminated connection', async () => {
+  FakePool.records = new Map();
+  FakePool.metadata = new Map();
+  FakePool.failNextRead = false;
+  const database = await openDatabase();
+  try {
+    FakePool.failNextRead = true;
+    const snapshot = await readFreshDatabase(database, ['clients']);
+    assert.deepEqual(snapshot.clients, []);
+    assert.equal(FakePool.failNextRead, false);
+  } finally {
+    await closeDatabase(database);
   }
 });
 
