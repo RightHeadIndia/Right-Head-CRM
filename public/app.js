@@ -40,10 +40,10 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': 
 const STAGES = { new: 'New', contacted: 'Contacted', replied: 'Replied (Blue)', onboarded: 'Onboarded (Green)', rejected: 'Said No (Red)' };
 const CALLS = { not_called: 'Not called', connected: 'Connected', no_answer: 'No answer', busy: 'Busy', callback: 'Call back' };
 const COMMUNICATION = { not_contacted: 'Not contacted', contacted: 'Contacted', replied: 'Replied', not_interested: 'Not interested in communication', opted_out: 'Opted out' };
-const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v1';
-const CLIENT_TABLE_DEFAULT_WIDTHS = [42, 210, 190, 120, 160, 140, 160, 190, 160, 190];
-const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 92, 125, 105, 95, 120, 110, 90];
-const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 260, 340, 260, 230, 300, 300, 220];
+const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v4';
+const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 135, 150, 170, 200, 170, 190];
+const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 105, 110, 110, 120, 110, 90];
+const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 260, 260, 260, 300, 300, 220];
 function clientTableWidths() {
   try {
     const saved = JSON.parse(localStorage.getItem(CLIENT_TABLE_WIDTH_KEY) || 'null');
@@ -336,16 +336,8 @@ async function renderDashboard() {
     <div class="stat blue" onclick="go('replied')"><b>${d.stages.replied}</b><span>Replies / revert back</span></div>
     <div class="stat green" onclick="go('onboarded')"><b>${d.stages.onboarded}</b><span>Onboarded</span></div>
     <div class="stat red" onclick="go('redzone')"><b>${d.stages.rejected}</b><span>Red zone (said no)</span></div>
-    <div class="stat blue" onclick="go('clients')"><b>${d.emailShared}</b><span>Clients with email shared</span></div>
-    <div class="stat green" onclick="go('clients')"><b>${d.credentialsShared}</b><span>Clients with credentials shared</span></div>
   </div>
   <div class="grid cols">
-    <div class="panel blue"><h3>Clients with Email Shared (${d.emailShared})</h3>
-      ${listItems(d.emailSharedClients, c => `Shared · updated ${fmt(c.updatedAt)}`)}
-    </div>
-    <div class="panel green"><h3>Clients with Credentials Shared (${d.credentialsShared})</h3>
-      ${listItems(d.credentialsSharedClients, c => `Shared · updated ${fmt(c.updatedAt)}`)}
-    </div>
     <div class="panel"><h3>Calling Status <a onclick="go('calls')">view all</a></h3>
       ${Object.keys(CALLS).map(k => `<div class="bar"><label>${CALLS[k]}</label><div class="track"><div class="fill" style="width:${d.calls[k] / maxCall * 100}%"></div></div><b>${d.calls[k]}</b></div>`).join('')}
     </div>
@@ -430,13 +422,12 @@ function renderList() {
       <button class="btn" onclick="clearClientSelection()">Clear selection</button>
     </div>
   </div>
-  <div class="table-wrap client-table-wrap"><table class="client-table"><colgroup>${CLIENT_TABLE_DEFAULT_WIDTHS.map((_, index) => `<col data-client-column="${index}">`).join('')}</colgroup><thead><tr>${clientHeader(0, 'Select', '<input id="selectVisibleClients" type="checkbox" aria-label="Select all visible clients" title="Select all visible clients" onchange="toggleVisibleClientSelection(this.checked)">')}${clientHeader(1, 'Client')}${clientHeader(2, 'Contact')}${clientHeader(3, 'Sales stage')}${clientHeader(4, 'Communication')}${clientHeader(5, 'Call outcome')}${clientHeader(6, 'Email shared')}${clientHeader(7, 'Credentials shared')}${clientHeader(8, 'Next follow-up')}${clientHeader(9, 'Actions')}</tr></thead><tbody>
+  <div class="table-wrap client-table-wrap"><table class="client-table"><colgroup>${CLIENT_TABLE_DEFAULT_WIDTHS.map((_, index) => `<col data-client-column="${index}">`).join('')}</colgroup><thead><tr>${clientHeader(0, 'Select', '<input id="selectVisibleClients" type="checkbox" aria-label="Select all visible clients" title="Select all visible clients" onchange="toggleVisibleClientSelection(this.checked)">')}${clientHeader(1, 'Client')}${clientHeader(2, 'Contact')}${clientHeader(3, 'Stage')}${clientHeader(4, 'Call outcome')}${clientHeader(5, 'Email shared')}${clientHeader(6, 'Credentials shared')}${clientHeader(7, 'Next follow-up')}${clientHeader(8, 'Actions')}</tr></thead><tbody>
   ${rows.map(c => `<tr class="row-${Object.hasOwn(STAGES, c.stage) ? c.stage : 'new'}">
     <td class="client-select-cell"><input class="client-row-select" type="checkbox" value="${esc(c.id)}" aria-label="Select ${esc(c.name)}" ${selectedClientIds.has(c.id) ? 'checked' : ''} onchange="toggleClientSelection('${c.id}',this.checked)"></td>
     <td><b>${esc(c.name)}</b><br><small style="color:var(--muted)">${esc(c.company)}${c.location ? ' · ' + esc(c.location) : ''}</small></td>
     <td>${c.phone ? `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a><br>` : ''}<small>${esc(c.email)}${c.alternateEmails?.length ? ` (+${c.alternateEmails.length} additional)` : ''}</small></td>
-    <td>${badge(c.stage)}</td>
-    <td><select onchange="quick('${c.id}',{communicationStatus:this.value})">${Object.keys(COMMUNICATION).map(k => `<option value="${k}" ${(c.communicationStatus || 'not_contacted') === k ? 'selected' : ''}>${COMMUNICATION[k]}</option>`).join('')}</select></td>
+    <td><select class="client-stage-select b-${Object.hasOwn(STAGES, c.stage) ? c.stage : 'new'}" aria-label="Stage for ${esc(c.name)}" onchange="quick('${c.id}',{stage:this.value})">${Object.entries(STAGES).map(([key, label]) => `<option value="${key}" ${(c.stage || 'new') === key ? 'selected' : ''}>${label}</option>`).join('')}</select></td>
     <td><select onchange="quick('${c.id}',{callStatus:this.value})">${Object.keys(CALLS).map(k => `<option value="${k}" ${(c.callStatus || 'not_called') === k ? 'selected' : ''}>${CALLS[k]}</option>`).join('')}</select></td>
     <td><select aria-label="Email shared with ${esc(c.name)}" onchange="quick('${c.id}',{emailShared:this.value === 'true'})"><option value="false" ${c.emailShared ? '' : 'selected'}>No</option><option value="true" ${c.emailShared ? 'selected' : ''}>Yes</option></select></td>
     <td><select aria-label="Credentials shared with ${esc(c.name)}" onchange="quick('${c.id}',{credentialsShared:this.value === 'true'})"><option value="false" ${c.credentialsShared ? '' : 'selected'}>No</option><option value="true" ${c.credentialsShared ? 'selected' : ''}>Yes</option></select></td>
@@ -450,7 +441,7 @@ function renderList() {
       ${c.phone ? `<a class="btn small primary icon-action" href="tel:${esc(c.phone)}" onclick="logCall('${c.id}', event)" title="Call" aria-label="Call">${CLIENT_ACTION_ICONS.call}</a>` : ''}
       ${clientEmailAddresses(c).length && !c.optedOut ? `<button class="btn small icon-action" onclick="openSendMailModal('${c.id}')" title="Email" aria-label="Email">${CLIENT_ACTION_ICONS.email}</button>` : ''}
     </div></td>
-  </tr>`).join('') || '<tr><td colspan="10" class="empty">No clients in this view.</td></tr>'}
+  </tr>`).join('') || '<tr><td colspan="9" class="empty">No clients in this view.</td></tr>'}
   </tbody></table></div>${total > rows.length ? `<div class="actions" style="justify-content:center"><button class="btn" onclick="listLimit+=200;renderList()">Show more (${total - rows.length} not shown)</button></div>` : ''}`;
   initClientTableColumnResizers();
   updateClientSelectionUI();

@@ -529,10 +529,15 @@ test('client create / validate / update', async () => {
   const up = await call('PUT', '/api/clients/' + c.json.id, { callStatus: 'connected' });
   assert.equal(up.json.stage, 'contacted');
   assert.deepEqual(up.json.alternateEmails, ['accounts@abc.com']);
+  const stageUpdate = await call('PUT', `/api/clients/${c.json.id}`, { stage: 'replied' });
+  assert.equal(stageUpdate.status, 200);
+  assert.equal(stageUpdate.json.stage, 'replied');
+  const persistedStage = (await call('GET', '/api/clients')).json.find(client => client.id === c.json.id);
+  assert.equal(persistedStage.stage, 'replied');
   const history = await call('GET', `/api/history?type=records&q=${encodeURIComponent(c.json.name)}`);
   assert.equal(history.status, 200);
   const added = history.json.activities.find(activity => activity.type === 'created');
-  const updated = history.json.activities.find(activity => activity.type === 'record');
+  const updated = history.json.activities.find(activity => activity.type === 'record' && activity.details.changes.some(change => change.field === 'callStatus'));
   assert.ok(added.details.changes.some(change => change.field === 'name' && change.after === c.json.name));
   assert.ok(updated.details.changes.some(change => change.field === 'callStatus' && change.before === 'not_called' && change.after === 'connected'));
   assert.ok(updated.details.changes.some(change => change.field === 'stage' && change.before === 'new' && change.after === 'contacted'));
