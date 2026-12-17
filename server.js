@@ -573,6 +573,11 @@ function cleanClientInput(value, partial = false) {
   if (!partial && !clean.name) return { error: 'name is required' };
   if (clean.name !== undefined && !clean.name) return { error: 'name is required' };
   if (clean.email && !EMAIL_PATTERN.test(clean.email)) return { error: 'email is not valid' };
+  if (value.dateAdded !== undefined) {
+    if (value.dateAdded !== null && typeof value.dateAdded !== 'string') return { error: 'dateAdded must be text' };
+    clean.dateAdded = String(value.dateAdded || '').trim();
+    if (clean.dateAdded && !validDateOnly(clean.dateAdded)) return { error: 'dateAdded must be a valid date' };
+  }
   if (value.alternateEmails !== undefined) {
     if (!Array.isArray(value.alternateEmails) || value.alternateEmails.length > 20) return { error: 'alternateEmails must be a list of up to 20 email addresses' };
     const addresses = [];
@@ -643,10 +648,10 @@ function log(db, clientId, type, note, details) {
   const client = db.clients.find(item => item.id === clientId);
   db.activities.push({ id: uid(), clientId, ...(client ? { clientName: client.name } : {}), type, note: String(note || ''), ...(details ? { details } : {}), at: now() });
 }
-const CLIENT_AUDIT_FIELDS = ['name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'source', 'stage', 'callStatus', 'communicationStatus', 'emailShared', 'credentialsShared', 'followUp', 'notes', 'optedOut', 'lastReply'];
+const CLIENT_AUDIT_FIELDS = ['name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'source', 'dateAdded', 'stage', 'callStatus', 'communicationStatus', 'emailShared', 'credentialsShared', 'followUp', 'notes', 'optedOut', 'lastReply'];
 const CLIENT_AUDIT_LABELS = {
   name: 'Name', company: 'Company', location: 'Location', phone: 'Phone', email: 'Email',
-  alternateEmails: 'Additional emails', source: 'Source', stage: 'Stage', callStatus: 'Call status',
+  alternateEmails: 'Additional emails', source: 'Source', dateAdded: 'Date added', stage: 'Stage', callStatus: 'Call status',
   communicationStatus: 'Communication status', emailShared: 'Email shared', credentialsShared: 'Credentials shared', followUp: 'Follow-up', notes: 'Notes',
   optedOut: 'Email opt-out', lastReply: 'Last reply'
 };
@@ -654,7 +659,9 @@ function clientAuditSnapshot(client) {
   return Object.fromEntries(CLIENT_AUDIT_FIELDS.map(field => [
     field, field === 'emailShared' || field === 'credentialsShared'
       ? Boolean(client[field])
-      : Array.isArray(client[field]) ? [...client[field]] : client[field] ?? ''
+      : field === 'dateAdded'
+        ? client.dateAdded || String(client.createdAt || '').slice(0, 10)
+        : Array.isArray(client[field]) ? [...client[field]] : client[field] ?? ''
   ]));
 }
 function clientAuditChanges(before, after, includeEmpty = false) {
@@ -677,6 +684,57 @@ function stopClientSequences(db, clientId, reason) {
     if (!campaign.recipients.some(r => ['active', 'retry', 'sending', 'awaiting_outcome'].includes(r.status))) { campaign.status = 'complete'; campaign.finishedAt = now(); campaign.nextRunAt = ''; }
   }
   return changed;
+}
+function applyClientUpdate(db, client, patch) {
+  const before = clientAuditSnapshot(client);
+  const fields = [
+    'name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'source',
+    'notes', 'followUp', 'lastReply', 'dateAdded', 'optedOut', 'communicationStatus',
+    'emailShared', 'credentialsShared'
+  ];
+  fields.forEach(field => { if (patch[field] !== undefined) client[field] = patch[field]; });
+  if (client.communicationStatus === 'opted_out') client.optedOut = true;
+  if (client.optedOut) {
+    client.communicationStatus = 'opted_out';
+    stopClientSequences(db, client.id, 'opted out');
+  } else if (client.communicationStatus === 'not_interested') {
+    stopClientSequences(db, client.id, 'not interested in communication');
+  } else if (client.communicationStatus === 'replied' || client.stage === 'replied') {
+    stopClientSequences(db, client.id, 'replied');
+  }
+
+  if (patch.stage && patch.stage !== client.stage) {
+    log(db, client.id, 'stage', `Stage: ${client.stage} -> ${patch.stage}`);
+    client.stage = patch.stage;
+    if (patch.stage === 'replied') {
+      client.communicationStatus = 'replied';
+      stopClientSequences(db, client.id, 'replied');
+    } else if (patch.stage === 'onboarded' || patch.stage === 'rejected') {
+      client.followUp = '';
+      stopClientSequences(db, client.id, patch.stage);
+    }
+  }
+
+  if (patch.callStatus && patch.callStatus !== client.callStatus) {
+    log(db, client.id, 'call', `Call status: ${patch.callStatus}`);
+    client.callStatus = patch.callStatus;
+    if (client.stage === 'new') client.stage = 'contacted';
+    if (patch.callStatus === 'callback') {
+      const dueAt = client.followUp || new Date(Date.now() + 864e5).toISOString();
+      client.followUp = dueAt;
+      db.tasks.push({
+        id: uid(), title: `Call back ${client.name}`, clientId: client.id, dueAt,
+        priority: 'high', notes: 'Automatically created from the callback call outcome.',
+        done: false, doneAt: '', createdAt: now(), updatedAt: now()
+      });
+      log(db, client.id, 'task', `Callback reminder created for ${dueAt}`);
+    }
+  }
+
+  const changes = clientAuditChanges(before, clientAuditSnapshot(client));
+  if (changes.length) log(db, client.id, 'record', 'Client record updated', { changes });
+  touchUpdatedAt(client);
+  return client;
 }
 
 // Migrate legacy statuses and recover interrupted campaigns during startup.
@@ -1725,8 +1783,8 @@ app.post('/api/clients', asyncRoute(async (req, res) => {
   const b = result.clean;
 
   const createdAt =
-    raw.dateAdded && !Number.isNaN(new Date(raw.dateAdded).getTime())
-      ? new Date(raw.dateAdded).toISOString()
+    b.dateAdded
+      ? new Date(`${b.dateAdded}T00:00:00.000Z`).toISOString()
       : now();
 
   const c = {
@@ -1747,6 +1805,7 @@ app.post('/api/clients', asyncRoute(async (req, res) => {
     callStatus: b.callStatus || 'not_called',
     followUp: b.followUp || '',
     lastReply: b.lastReply || '',
+    dateAdded: b.dateAdded || createdAt.slice(0, 10),
     createdAt,
     updatedAt: now()
   };
@@ -1766,22 +1825,6 @@ app.put('/api/clients/:id', asyncRoute(async (req, res) => {
   }
   const b = result.clean;
   const expectedUpdatedAt = typeof req.body?.expectedUpdatedAt === 'string' ? req.body.expectedUpdatedAt : '';
-  const fields = [
-    'name',
-    'company',
-    'location',
-    'phone',
-    'email',
-    'alternateEmails',
-    'source',
-    'notes',
-    'followUp',
-    'lastReply',
-    'optedOut',
-    'communicationStatus',
-    'emailShared',
-    'credentialsShared'
-  ];
   let updatedClient;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -1797,40 +1840,7 @@ app.put('/api/clients/:id', asyncRoute(async (req, res) => {
           latest: c
         });
       }
-      const before = clientAuditSnapshot(c);
-      fields.forEach(field => { if (b[field] !== undefined) c[field] = b[field]; });
-      if (c.communicationStatus === 'opted_out') c.optedOut = true;
-      if (c.optedOut) { c.communicationStatus = 'opted_out'; stopClientSequences(db, c.id, 'opted out'); }
-      else if (c.communicationStatus === 'not_interested') stopClientSequences(db, c.id, 'not interested in communication');
-      else if (c.communicationStatus === 'replied' || c.stage === 'replied') stopClientSequences(db, c.id, 'replied');
-
-      if (b.stage && b.stage !== c.stage) {
-        log(db, c.id, 'stage', `Stage: ${c.stage} -> ${b.stage}`);
-        c.stage = b.stage;
-        if (b.stage === 'replied') {
-          c.communicationStatus = 'replied';
-          stopClientSequences(db, c.id, 'replied');
-        } else if (b.stage === 'onboarded' || b.stage === 'rejected') {
-          c.followUp = '';
-          stopClientSequences(db, c.id, b.stage);
-        }
-      }
-
-      if (b.callStatus && b.callStatus !== c.callStatus) {
-        log(db, c.id, 'call', `Call status: ${b.callStatus}`);
-        c.callStatus = b.callStatus;
-        if (c.stage === 'new') c.stage = 'contacted';
-        if (b.callStatus === 'callback') {
-          const dueAt = c.followUp || new Date(Date.now() + 864e5).toISOString();
-          c.followUp = dueAt;
-          db.tasks.push({ id: uid(), title: `Call back ${c.name}`, clientId: c.id, dueAt, priority: 'high', notes: 'Automatically created from the callback call outcome.', done: false, doneAt: '', createdAt: now(), updatedAt: now() });
-          log(db, c.id, 'task', `Callback reminder created for ${dueAt}`);
-        }
-      }
-
-      const changes = clientAuditChanges(before, clientAuditSnapshot(c));
-      if (changes.length) log(db, c.id, 'record', 'Client record updated', { changes });
-      touchUpdatedAt(c);
+      applyClientUpdate(db, c, b);
       save(db);
       await flush(database);
       updatedClient = c;
@@ -1851,6 +1861,61 @@ app.put('/api/clients/:id', asyncRoute(async (req, res) => {
   }
 
   res.json(updatedClient);
+}));
+
+app.post('/api/clients/bulk-update', asyncRoute(async (req, res) => {
+  const ids = req.body?.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some(id => typeof id !== 'string')) {
+    return res.status(400).json({ error: 'Select between 1 and 10,000 clients to update.' });
+  }
+  const result = cleanClientInput(req.body?.patch, true);
+  if (result.error) return res.status(400).json({ error: result.error });
+  const patch = result.clean;
+  if (!Object.keys(patch).length) return res.status(400).json({ error: 'Provide at least one field to update.' });
+  const versions = req.body?.versions;
+  if (versions !== undefined && (!versions || typeof versions !== 'object' || Array.isArray(versions) || Object.values(versions).some(value => typeof value !== 'string'))) {
+    return res.status(400).json({ error: 'Client versions are not valid.' });
+  }
+
+  const uniqueIds = [...new Set(ids)];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const db = await loadFresh();
+      const updatedClients = [], failures = [];
+      for (const id of uniqueIds) {
+        const client = db.clients.find(item => item.id === id);
+        if (!client) {
+          failures.push({ id, name: id, error: 'not found' });
+          continue;
+        }
+        const expectedUpdatedAt = versions?.[id] || '';
+        if (expectedUpdatedAt && expectedUpdatedAt !== (client.updatedAt || client.createdAt || '')) {
+          failures.push({
+            id, name: client.name,
+            error: 'This client changed after you opened it. The latest record has been loaded; review it before trying again.',
+            conflict: true, latest: client
+          });
+          continue;
+        }
+        updatedClients.push(applyClientUpdate(db, client, patch));
+      }
+
+      if (updatedClients.length) {
+        save(db);
+        await flush(database);
+      }
+      return res.json({ updated: updatedClients.length, clients: updatedClients, failures });
+    } catch (error) {
+      if (error.code !== 'CRM_CONCURRENT_UPDATE') throw error;
+      if (attempt === 2) {
+        return res.status(409).json({
+          error: 'The CRM changed while saving. The latest data is available; review it and retry your changes.',
+          conflict: true
+        });
+      }
+      await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
+    }
+  }
 }));
 
 app.post('/api/clients/bulk-delete', asyncRoute(async (req, res) => {
@@ -2510,7 +2575,7 @@ function mailStage(client) {
 }
 
 function audience(db, audienceKey) {
-  let list = db.clients.filter(c => emailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && !['opted_out', 'not_interested'].includes(c.communicationStatus) && !isFinalReminderPending(c));
+  let list = db.clients.filter(c => emailAddresses(c).length && (audienceKey === 'rejected' || c.stage !== 'rejected') && !c.optedOut && !['opted_out', 'not_interested'].includes(c.communicationStatus) && !isFinalReminderPending(c));
   if (audienceKey === 'all' || audienceKey === 'selected') return list;
   if (audienceKey === 'due_followups') {
     return list.filter(followUpDueToday);
@@ -3333,15 +3398,16 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
   const current = latest.clients.find(x => x.id === c.id);
 
   const personalizedSubject = isFollowUp ? cleanThreadSubject : fill(cleanSubject, { ...c, email });
+  const mailFields = mailActivityFields({
+    email, subject: personalizedSubject, context: threadContext, replyToLast,
+    threading, delivery
+  });
   const activity = {
     id: uid(), clientId: c.id, type: 'mail',
     note: `${isFollowUp ? `Follow-up #${threadContext.nextFollowUpNumber}: ` : ''}Email to ${email}: ${personalizedSubject}${configured ? '' : ' (simulated)'}`,
     deliveryStatus: configured ? 'accepted' : 'simulated',
     at: now(),
-    ...mailActivityFields({
-      email, subject: personalizedSubject, context: threadContext, replyToLast,
-      threading, delivery
-    })
+    ...mailFields
   };
   latest.activities.push(activity);
 
@@ -3425,7 +3491,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
   }
   if (typeof replyToLast !== 'boolean') return res.status(400).json({ error: 'replyToLast must be true or false' });
 
-  if (!['all', 'selected', 'due_followups', ...STAGES.filter(stage => stage !== 'rejected')].includes(key)) {
+  if (!['all', 'selected', 'due_followups', ...STAGES].includes(key)) {
     return res.status(400).json({ error: 'unknown audience' });
   }
 
@@ -3535,9 +3601,11 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
       const numberedMessage = useNumberedFollowUpMessages && followUpStatus?.eligible
         ? cleanFollowUpMessages[followUpStatus.nextFollowUpNumber]
         : null;
+      const stageEligible = key === 'rejected'
+        ? recipient?.stage === 'rejected'
+        : recipient?.stage !== 'rejected' && (key === 'all' || key === 'selected' || recipient?.stage === key || (key === 'due_followups' && followUpDueToday(recipient) && (!useStageMessages || cleanStageMessages[mailStage(recipient)])));
       const eligible = recipient && emailAddresses(recipient).some(email => sameEmail(email, c.mailTo)) && !recipient.optedOut && !['opted_out', 'not_interested'].includes(recipient.communicationStatus) && !isFinalReminderPending(recipient) &&
-        recipient.stage !== 'rejected' &&
-        (key === 'all' || key === 'selected' || recipient.stage === key || (key === 'due_followups' && followUpDueToday(recipient) && (!useStageMessages || cleanStageMessages[mailStage(recipient)]))) &&
+        stageEligible &&
         (!useNumberedFollowUpMessages || numberedMessage);
 
       if (!eligible) {
@@ -3666,7 +3734,9 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
           }
           latestRecipient.communicationStatus = 'contacted';
 
-          if (mailFields?.followUpNumber === FINAL_REMINDER_NUMBER) {
+          if (latestRecipient.stage === 'rejected') {
+            latestRecipient.followUp = '';
+          } else if (mailFields?.followUpNumber === FINAL_REMINDER_NUMBER) {
             latestRecipient.followUp = '';
             latestRecipient.finalReminderAt = at;
           } else {

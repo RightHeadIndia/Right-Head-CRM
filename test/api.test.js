@@ -543,6 +543,25 @@ test('client create / validate / update', async () => {
   assert.ok(updated.details.changes.some(change => change.field === 'stage' && change.before === 'new' && change.after === 'contacted'));
 });
 
+test('client date added can be set and edited without changing its system creation timestamp', async () => {
+  const created = await call('POST', '/api/clients', {
+    name: 'Editable date added client',
+    dateAdded: '2026-12-01'
+  });
+  assert.equal(created.status, 200);
+  assert.equal(created.json.dateAdded, '2026-12-01');
+  const createdAt = created.json.createdAt;
+
+  const updated = await call('PUT', `/api/clients/${created.json.id}`, {
+    dateAdded: '2026-12-05',
+    expectedUpdatedAt: created.json.updatedAt
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.json.dateAdded, '2026-12-05');
+  assert.equal(updated.json.createdAt, createdAt);
+  assert.equal((await call('PUT', `/api/clients/${created.json.id}`, { dateAdded: '2026-02-30' })).status, 400);
+});
+
 test('client updates persist across records and reject stale edits without overwriting newer values', async () => {
   const first = await call('POST', '/api/clients', { name: 'Versioned client A', company: 'Original A' });
   const second = await call('POST', '/api/clients', { name: 'Versioned client B', company: 'Original B' });
@@ -576,6 +595,32 @@ test('client updates persist across records and reject stale edits without overw
   assert.equal(persisted.json.find(client => client.id === first.json.id).company,
     concurrent.find(result => result.status === 200).json.company);
   assert.equal(persisted.json.find(client => client.id === second.json.id).company, 'Saved B');
+});
+
+test('bulk client updates save selected clients in one request and report stale records', async () => {
+  const first = await call('POST', '/api/clients', { name: 'Bulk stage client A' });
+  const second = await call('POST', '/api/clients', { name: 'Bulk stage client B' });
+  await call('PUT', `/api/clients/${second.json.id}`, { company: 'Changed elsewhere' });
+
+  const result = await call('POST', '/api/clients/bulk-update', {
+    ids: [first.json.id, second.json.id],
+    patch: { stage: 'replied' },
+    versions: {
+      [first.json.id]: first.json.updatedAt,
+      [second.json.id]: second.json.updatedAt
+    }
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.json.updated, 1);
+  assert.equal(result.json.clients[0].stage, 'replied');
+  assert.equal(result.json.clients[0].communicationStatus, 'replied');
+  assert.equal(result.json.failures.length, 1);
+  assert.equal(result.json.failures[0].id, second.json.id);
+  assert.equal(result.json.failures[0].conflict, true);
+
+  const persisted = await call('GET', '/api/clients');
+  assert.equal(persisted.json.find(client => client.id === first.json.id).stage, 'replied');
+  assert.equal(persisted.json.find(client => client.id === second.json.id).stage, 'new');
 });
 
 test('notifications include due follow-ups, open tasks, and recent client replies', async () => {
@@ -740,6 +785,43 @@ test('mass mail runs in simulation mode and never mails the Red Zone', async () 
   assert.ok(r.json.sent >= 1);
   const acts = (await call('GET', '/api/clients/' + ok.json.id + '/activities')).json;
   assert.ok(!acts.some(a => a.type === 'mail'));
+});
+
+test('mass mail can explicitly target eligible Red Zone clients', async () => {
+  const previousAudience = await call('GET', '/api/mail/audience/rejected');
+  const eligible = await call('POST', '/api/clients', {
+    name: 'Red Zone eligible',
+    email: 'red-zone-eligible@test.example',
+    stage: 'rejected'
+  });
+  const optedOut = await call('POST', '/api/clients', {
+    name: 'Red Zone opted out',
+    email: 'red-zone-opted-out@test.example',
+    stage: 'rejected'
+  });
+  await call('POST', `/api/clients/${optedOut.json.id}/activity`, {
+    type: 'reply',
+    note: 'Please unsubscribe me and do not contact me again.'
+  });
+
+  const audience = await call('GET', '/api/mail/audience/rejected');
+  assert.equal(audience.status, 200);
+  assert.equal(audience.json.count, previousAudience.json.count + 1);
+  const campaign = await call('POST', '/api/mail/send', {
+    audience: 'rejected',
+    subject: 'Red Zone update',
+    body: 'Hello {{name}}'
+  });
+  assert.equal(campaign.status, 200);
+  assert.equal(campaign.json.audience, 'rejected');
+  assert.equal(campaign.json.total, audience.json.count);
+  assert.equal(campaign.json.sent, audience.json.count);
+  const activities = (await call('GET', `/api/clients/${eligible.json.id}/activities`)).json;
+  assert.ok(activities.some(activity => activity.type === 'mail'));
+  const savedEligible = (await call('GET', '/api/clients')).json.find(client => client.id === eligible.json.id);
+  assert.equal(savedEligible.followUp, '');
+  const optedOutActivities = (await call('GET', `/api/clients/${optedOut.json.id}/activities`)).json;
+  assert.ok(!optedOutActivities.some(activity => activity.type === 'mail'));
 });
 
 test('mass mail can target clients with follow-up reminders due today or overdue', async () => {

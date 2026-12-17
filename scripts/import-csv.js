@@ -170,10 +170,6 @@ async function importCsvFile(filePath) {
     const importedCallStatus = String(raw.callStatus || '').toLowerCase().replace(/[\s-]+/g, '_');
     if (importedCallStatus === 'email_shared' && emailShared === null) emailShared = true;
     if (importedCallStatus === 'credentials_shared' && credentialsShared === null) credentialsShared = true;
-    if (raw.sno) extras.push(`S No: ${raw.sno}`);
-    if (raw.dateadded) extras.push(`Date Added: ${raw.dateadded}`);
-    if (raw.link) extras.push(`Link: ${raw.link}`);
-    if (raw.location) extras.push(`Location: ${raw.location}`);
     if (raw.emailShared && emailShared === null) extras.push(`Email Shared: ${raw.emailShared}`);
     if (raw.credentialsShared && credentialsShared === null) extras.push(`Credentials Shared: ${raw.credentialsShared}`);
     if (raw.remark) extras.push(`Remark: ${raw.remark}`);
