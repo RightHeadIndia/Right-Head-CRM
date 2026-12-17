@@ -1017,6 +1017,57 @@ app.delete('/api/candidates', asyncRoute(async (req, res) => {
   } finally { await releaseImportLock(); }
 }));
 
+app.post('/api/candidates/bulk-interview-update', asyncRoute(async (req, res) => {
+  const updates = req.body?.updates;
+  if (!Array.isArray(updates) || !updates.length || updates.length > 5000) return res.status(400).json({ error: 'Select between 1 and 5000 candidates to update.' });
+  const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
+  const seenCandidates = new Set(), prepared = [];
+  let totalRounds = 0;
+  for (const update of updates) {
+    if (!update || typeof update.id !== 'string' || !update.id || update.id.length > 100 || seenCandidates.has(update.id)) return res.status(400).json({ error: 'Candidate updates must have unique, valid IDs.' });
+    if (!Array.isArray(update.rounds) || !update.rounds.length || update.rounds.length > 500) return res.status(400).json({ error: 'Each candidate update must include between 1 and 500 interview rounds.' });
+    seenCandidates.add(update.id);
+    totalRounds += update.rounds.length;
+    if (totalRounds > 5000) return res.status(400).json({ error: 'Update no more than 5000 interview rounds at a time.' });
+    const candidate = db.candidates.find(row => row.id === update.id);
+    if (!candidate || (account && !recruiterOwns(candidate, account.name))) return res.status(404).json({ error: 'One or more selected candidates were not found.' });
+    const legacy = {
+      date: candidate.interviewDate, company: candidate.company, role: candidate.role, recruiter: candidate.recruiter,
+      mode: candidate.interviewMode, time: candidate.interviewTime, candidateStatus: candidate.interviewStatus,
+      clientStatus: candidate.clientStatus, email: candidate.email, phone: candidate.phone,
+      contactDetails: candidate.contactDetails, remarks: candidate.remarks || candidate.feedback,
+      completionStatus: candidate.interviewCompletionStatus,
+      ...(candidate.interviewCompletedAt !== undefined ? { completedAt: candidate.interviewCompletedAt } : {})
+    };
+    const hasLegacyInterview = candidate.stage === 'Interview'
+      || [legacy.date, legacy.mode, legacy.time, legacy.candidateStatus, legacy.clientStatus, legacy.completionStatus, legacy.completedAt, legacy.remarks].some(Boolean);
+    const interviews = candidate.interviews?.length ? candidate.interviews : hasLegacyInterview ? [legacy] : [];
+    const seenIndexes = new Set();
+    const rounds = [];
+    for (const round of update.rounds) {
+      if (!round || !Number.isInteger(round.index) || round.index < 0 || round.index >= interviews.length || seenIndexes.has(round.index)) return res.status(400).json({ error: 'One or more selected interview rounds are no longer available. Refresh and try again.' });
+      if (!Object.prototype.hasOwnProperty.call(round, 'completionStatus') && !Object.prototype.hasOwnProperty.call(round, 'completedAt')) return res.status(400).json({ error: 'Each interview round needs a completion status or actual date update.' });
+      const completionStatus = round.completionStatus;
+      if (completionStatus !== undefined && (typeof completionStatus !== 'string' || completionStatus.length > 30 || (completionStatus && !['Scheduled', 'Completed', 'Cancelled', 'No-show'].includes(completionStatus)))) return res.status(400).json({ error: 'Interview completion status must be Scheduled, Completed, Cancelled, or No-show.' });
+      if (round.completedAt !== undefined && (typeof round.completedAt !== 'string' || round.completedAt.length > 30 || (round.completedAt && !validDateOnly(round.completedAt)))) return res.status(400).json({ error: 'Choose a valid interview completion date.' });
+      seenIndexes.add(round.index);
+      rounds.push({ index: round.index, ...(round.completionStatus !== undefined ? { completionStatus: round.completionStatus } : {}), ...(round.completedAt !== undefined ? { completedAt: round.completedAt } : {}) });
+    }
+    prepared.push({ candidate, interviews: interviews.map(interview => ({ ...interview })), rounds });
+  }
+  const timestamp = now();
+  for (const update of prepared) {
+    for (const round of update.rounds) {
+      Object.assign(update.interviews[round.index], Object.fromEntries(Object.entries(round).filter(([field]) => field !== 'index')));
+    }
+    update.candidate.interviews = update.interviews;
+    update.candidate.updatedAt = timestamp;
+  }
+  save(db);
+  await flush(database);
+  res.json({ updatedCandidates: prepared.length, updatedRounds: totalRounds });
+}));
+
 app.post('/api/candidates/bulk-update', asyncRoute(async (req, res) => {
   const ids = req.body?.ids, stage = req.body?.stage;
   if (!Array.isArray(ids) || !ids.length || ids.length > 5000 || ids.some(id => typeof id !== 'string')) return res.status(400).json({ error: 'Select between 1 and 5000 candidates to update.' });

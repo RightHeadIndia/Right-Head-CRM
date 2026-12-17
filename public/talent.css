@@ -113,6 +113,10 @@ h1 { margin-top: 12px; font-size: 35px; line-height: 1.2; }
 .bulk-actions label { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
 .bulk-actions[hidden] { display:none !important; }
 .bulk-actions #bulkCvShareStage { width:180px; min-width:180px; height:36px; padding:0 28px 0 9px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); font-size:13.5px; }
+.interview-bulk-fields select, .interview-bulk-fields input[type="date"] { min-width:145px; height:36px; padding:0 9px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); font-size:12px; }
+.interview-bulk-fields label { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
+.interview-bulk-fields label:last-of-type { gap:6px; }
+.interview-bulk-fields input[type="checkbox"] { width:15px; height:15px; accent-color:var(--brand); }
 @media (min-width: 1400px) {
   .candidate-date-filters { flex-wrap:nowrap; gap:6px; padding:10px 12px; }
   .candidate-date-filters > strong { flex:0 0 82px; margin-right:0; white-space:nowrap; }
@@ -162,8 +166,16 @@ h1 { margin-top: 12px; font-size: 35px; line-height: 1.2; }
 .week-picker { display: grid; gap: 4px; color: var(--muted); font-size: 10px; font-weight: 700; }
 .week-picker input { height: 36px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 11px; }
 .weekly-message { margin: 0 22px 14px; padding: 10px 12px; border: 1px solid var(--brand-border); border-radius: 6px; background: var(--brand-soft); color: var(--brand); font-size: 11px; }
-.bulk-actions { display: flex; align-items: center; justify-content: flex-end; gap: 9px; margin: -8px 0 13px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 11px; }
-.bulk-actions > span { margin-right: auto; }
+.bulk-actions { display:flex; flex-direction:column; align-items:stretch; gap:10px; margin:-8px 0 13px; padding:10px 13px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--muted); font-size:11px; }
+.bulk-actions-general, .candidate-bulk-fields, .interview-bulk-fields { display:flex; align-items:center; flex-wrap:wrap; gap:9px; }
+.bulk-actions-general { justify-content:space-between; }
+.bulk-actions-general > span { flex:0 0 auto; }
+.candidate-bulk-fields { justify-content:flex-end; }
+.candidate-bulk-fields label { display:inline-flex; align-items:center; gap:8px; white-space:nowrap; }
+.interview-bulk-fields { padding-top:9px; border-top:1px solid var(--line); }
+.interview-bulk-count { flex:0 0 100%; color:var(--ink); white-space:nowrap; }
+.interview-bulk-fields[hidden] { display:none; }
+.bulk-actions button { flex:0 0 auto; white-space:nowrap; }
 .danger-button { min-height: 34px; padding: 0 12px; border: 1px solid var(--danger-border); border-radius: 7px; background: var(--danger-bg); color: var(--danger); font-size: 10px; font-weight: 700; cursor: pointer; }
 .danger-button:hover { filter: brightness(.97); }
 .table-wrap input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--brand); cursor: pointer; }

@@ -550,6 +550,10 @@ function syncSelectionUI() {
   });
   $('#selectedCandidateCount').textContent = selectedCandidateIds.size;
   $('#candidateBulkActions').hidden = selectedCandidateIds.size === 0 || !$('#cvsharesView').hidden;
+  const selectedInterviewRows = [...$('#interviewRows').querySelectorAll('[data-interview-candidate]')]
+    .filter(row => selectedCandidateIds.has(row.dataset.interviewCandidate));
+  $('#selectedInterviewCount').textContent = selectedInterviewRows.length;
+  $('#interviewBulkActions').hidden = selectedInterviewRows.length === 0 || $('#interviewsView').hidden;
 }
 async function deleteCandidate(candidate) {
   if (!confirm(`Delete ${candidate.name} and all of their interview history? This cannot be undone.`)) return;
@@ -665,6 +669,64 @@ document.body.addEventListener('change', event => {
   syncSelectionUI();
 });
 $('#clearCandidateSelection').addEventListener('click', () => { selectedCandidateIds.clear(); syncSelectionUI(); });
+$('#updateSelectedInterviewCompletion').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const message = $('#interviewBulkMessage');
+  button.disabled = true;
+  message.hidden = false;
+  try {
+    const completionStatus = $('#bulkInterviewCompletion').value;
+    const completedAt = $('#bulkInterviewCompletedAt').value;
+    const clearCompletedAt = $('#clearBulkInterviewCompletedAt').checked;
+    if (completionStatus === '__unchanged' && !completedAt && !clearCompletedAt) {
+      message.textContent = 'Choose a completion status or actual date to update.';
+      return;
+    }
+    const selectedRows = [...$('#interviewRows').querySelectorAll('[data-interview-candidate]')]
+      .filter(row => selectedCandidateIds.has(row.dataset.interviewCandidate));
+    const updates = new Map();
+    for (const row of selectedRows) {
+      const id = row.dataset.interviewCandidate;
+      const candidate = candidates.find(item => item.id === id);
+      const index = Number(row.dataset.interviewIndex);
+      if (!candidate || !Number.isInteger(index)) continue;
+      if (!updates.has(id)) updates.set(id, { candidate, rounds: [] });
+      const update = updates.get(id);
+      const interview = candidateInterviewEntries(candidate)[index];
+      if (!interview) continue;
+      const round = { index };
+      if (completionStatus !== '__unchanged') {
+        round.completionStatus = completionStatus;
+        if (completionStatus === 'Completed' && !interview.completedAt && !completedAt && !clearCompletedAt) {
+          round.completedAt = interview.date || candidate.interviewDate || '';
+        }
+      }
+      if (completedAt) round.completedAt = completedAt;
+      else if (clearCompletedAt) round.completedAt = '';
+      update.rounds.push(round);
+    }
+    const updateEntries = [...updates.values()];
+    if (!updateEntries.length) {
+      message.textContent = 'Select one or more interview rounds first.';
+      return;
+    }
+    const updatesPayload = updateEntries.map(({ candidate, rounds }) => ({ id: candidate.id, rounds }));
+    const roundCount = updatesPayload.reduce((total, update) => total + update.rounds.length, 0);
+    message.textContent = `Updating ${roundCount} interview rounds…`;
+    const result = await api('/candidates/bulk-interview-update', 'POST', { updates: updatesPayload });
+    updateEntries.forEach(({ candidate }) => selectedCandidateIds.delete(candidate.id));
+    $('#bulkInterviewCompletion').value = '__unchanged';
+    $('#bulkInterviewCompletedAt').value = '';
+    $('#clearBulkInterviewCompletedAt').checked = false;
+    message.textContent = `Updated ${result.updatedRounds} interview round${result.updatedRounds === 1 ? '' : 's'}; refreshing the tracker…`;
+    await loadCandidates();
+    message.textContent = `Updated completion details for ${result.updatedRounds} interview round${result.updatedRounds === 1 ? '' : 's'} across ${result.updatedCandidates} candidate${result.updatedCandidates === 1 ? '' : 's'}.`;
+  } catch (error) {
+    message.textContent = `Could not update interview completion: ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
 $('#bulkCandidateStage').innerHTML = STAGES.map(stage => `<option value="${escapeHTML(stage)}">${escapeHTML(stageLabel(stage))}</option>`).join('');
 $('#updateSelectedCandidateStage').addEventListener('click', async event => {
   const ids = [...selectedCandidateIds]; if (!ids.length) return;
@@ -1234,7 +1296,7 @@ function renderTrackers() {
     ['Rejected / not shortlisted', interviewRows.filter(row => /reject|not\s+short.?list|not\s+selected/.test(interviewOutcome(row))).length],
     ['On hold', interviewRows.filter(row => /\bon\s+hold\b/.test(interviewOutcome(row))).length]
   ]);
-  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td>${td(candidate.name)}${td(entry.recruiter || candidate.recruiter)}${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${stageSelect(candidate)}<small class="raw-status">${escapeHTML(entry.candidateStatus || candidate.interviewStatus || candidate.stage || '')}</small></td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
+  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td>${td(candidate.name)}${td(entry.recruiter || candidate.recruiter)}${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${stageSelect(candidate)}<small class="raw-status">${escapeHTML(entry.candidateStatus || candidate.interviewStatus || candidate.stage || '')}</small></td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
   $('#interviewEmpty').hidden = interviewRows.length > 0;
   const offerQuery = trackerSearch('offers');
   const offerCandidates = candidates.filter(candidate => {

@@ -124,6 +124,17 @@ test('candidate pipeline supports validation, updates, and deletion', async () =
   const updated = await call('PUT', `/api/candidates/${created.json.id}`, { stage: 'Interview', notes: 'Interview scheduled' });
   assert.equal(updated.status, 200);
   assert.equal(updated.json.stage, 'Interview');
+  const bulkInterviewUpdate = await call('POST', '/api/candidates/bulk-interview-update', {
+    updates: [{ id: created.json.id, rounds: [{ index: 0, completionStatus: 'Completed', completedAt: '2026-12-17' }] }]
+  });
+  assert.equal(bulkInterviewUpdate.status, 200);
+  assert.deepEqual(bulkInterviewUpdate.json, { updatedCandidates: 1, updatedRounds: 1 });
+  const updatedInterviewCandidate = (await call('GET', '/api/candidates')).json.find(candidate => candidate.id === created.json.id);
+  assert.equal(updatedInterviewCandidate.interviews[0].completionStatus, 'Completed');
+  assert.equal(updatedInterviewCandidate.interviews[0].completedAt, '2026-12-17');
+  assert.equal((await call('POST', '/api/candidates/bulk-interview-update', {
+    updates: [{ id: created.json.id, rounds: [{ index: 0, completionStatus: 'Not a valid status' }] }]
+  })).status, 400);
   const legacyJoined = await call('PUT', `/api/candidates/${created.json.id}`, { stage: 'Joining' });
   assert.equal(legacyJoined.status, 200);
   assert.equal(legacyJoined.json.stage, 'Joined');
