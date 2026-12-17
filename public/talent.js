@@ -492,7 +492,7 @@ function candidateDetailsMarkup(item) {
     ['Remarks', item.remarks], ['Notes', item.notes], ['Added', item.createdAt]
   ].filter(([, value]) => value);
   const interviews = (item.interviews || []).map((interview, index) => `<li><strong>Interview ${index + 1}</strong>: ${escapeHTML([interview.date, interview.completedAt, interview.company, interview.role, interview.recruiter, interview.mode, interview.time, interview.completionStatus, interview.candidateStatus, interview.clientStatus, interview.remarks].filter(Boolean).join(' · '))}</li>`).join('');
-  const history = (item.statusHistory || []).map(event => `<li>${escapeHTML([event.at || event.date, stageLabel(event.stage), event.recruiter, event.notes].filter(Boolean).join(' · '))}</li>`).join('');
+  const history = (item.statusHistory || []).map(event => `<li>${escapeHTML([event.at || event.date, event.fromStage ? `${stageLabel(event.fromStage)} → ${stageLabel(event.stage)}` : stageLabel(event.stage), event.recruiter, event.notes].filter(Boolean).join(' · '))}</li>`).join('');
   return `<div class="all-candidate-details">${fields.map(([label, value]) => `<div><strong>${escapeHTML(label)}</strong><span>${escapeHTML(value)}</span></div>`).join('')}${interviews ? `<section><strong>Interview history</strong><ul>${interviews}</ul></section>` : ''}${history ? `<section><strong>Status history</strong><ul>${history}</ul></section>` : ''}</div>`;
 }
 function render() {
@@ -999,7 +999,7 @@ function isCompletedInterview(candidate, entry, today = localDateKey(new Date())
 }
 function interviewCompletionSelect(candidate, interview, index) {
   const value = interview.completionStatus || interview.interviewCompletionStatus || '';
-  const statuses = [['', 'Not confirmed'], ['Scheduled', 'Scheduled'], ['Completed', 'Completed'], ['Cancelled', 'Cancelled'], ['No-show', 'No-show']];
+  const statuses = [['', 'Not confirmed'], ['Scheduled', 'Scheduled'], ['Rescheduled', 'Rescheduled'], ['Completed', 'Completed'], ['Cancelled', 'Cancelled'], ['No-show', 'No-show']];
   if (value && !statuses.some(([status]) => status === value)) statuses.push([value, value]);
   return `<select class="interview-completion-select" data-interview-completion="${escapeHTML(candidate.id)}" data-interview-index="${index}" aria-label="Interview completion for ${escapeHTML(candidate.name)}">${statuses.map(([status, label]) => `<option value="${escapeHTML(status)}" ${value === status ? 'selected' : ''}>${escapeHTML(label)}</option>`).join('')}</select>`;
 }
@@ -1283,18 +1283,14 @@ function renderTrackers() {
     .filter(({ candidate, entry }) => dateFilterMatch(candidateDate(candidate, entry)) && recruiterFilterMatches(entry.recruiter || candidate.recruiter) && candidateMatch({ ...candidate, company: entry.company || candidate.company, role: entry.role || candidate.role, recruiter: entry.recruiter || candidate.recruiter, stage: entry.candidateStatus || candidate.stage, feedback: entry.remarks || candidate.feedback, remarks: entry.clientStatus || candidate.clientStatus }, interviewQuery));
   sortByDate(interviewRows);
   const today = localDateKey(new Date());
-  const interviewOutcome = ({ candidate, entry }) => [entry.candidateStatus, entry.clientStatus, entry.finalCall, candidate.finalCall].filter(Boolean).join(' ').toLocaleLowerCase();
+  const interviewOutcome = ({ candidate, entry }) => [entry.candidateStatus, entry.clientStatus, entry.finalCall, candidate.finalCall, candidate.stage].filter(Boolean).join(' ').toLocaleLowerCase();
+  const isRejectedInterview = row => /reject|not\s+short.?list|not\s+selected/.test(interviewOutcome(row));
+  const isOfferedInterview = row => /\boffer(?:ed)?\b|\bjoined\b/.test(interviewOutcome(row));
+  const isShortlistedInterview = row => /short.?list/.test(interviewOutcome(row)) && !isRejectedInterview(row) && !isOfferedInterview(row);
   renderSectionMetrics('#interviewSectionMetrics', [
-    ['Interview rounds', interviewRows.length],
-    ['Upcoming interviews', interviewRows.filter(({ candidate, entry }) => isUpcomingInterview(candidate, entry, today)).length],
-    ['Completed', interviewRows.filter(({ candidate, entry }) => isCompletedInterview(candidate, entry, today)).length],
-    ['Past interviews to update', interviewRows.filter(({ candidate, entry }) => {
-      const date = normalizedDateKey(entry.date || candidate.interviewDate);
-      return date && date < today && !['completed', 'cancelled', 'no-show'].includes(interviewStatus(entry));
-    }).length],
-    ['Shortlisted for next round', interviewRows.filter(row => /short.?list/.test(interviewOutcome(row)) && !/not\s+short.?list/.test(interviewOutcome(row))).length],
-    ['Rejected / not shortlisted', interviewRows.filter(row => /reject|not\s+short.?list|not\s+selected/.test(interviewOutcome(row))).length],
-    ['On hold', interviewRows.filter(row => /\bon\s+hold\b/.test(interviewOutcome(row))).length]
+    ['Shortlisted', interviewRows.filter(isShortlistedInterview).length],
+    ['Offered', interviewRows.filter(row => isOfferedInterview(row) && !isRejectedInterview(row)).length],
+    ['Rejected', interviewRows.filter(isRejectedInterview).length]
   ]);
   $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td>${td(candidate.name)}${td(entry.recruiter || candidate.recruiter)}${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${stageSelect(candidate)}<small class="raw-status">${escapeHTML(entry.candidateStatus || candidate.interviewStatus || candidate.stage || '')}</small></td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
   $('#interviewEmpty').hidden = interviewRows.length > 0;

@@ -135,6 +135,13 @@ test('candidate pipeline supports validation, updates, and deletion', async () =
   assert.equal((await call('POST', '/api/candidates/bulk-interview-update', {
     updates: [{ id: created.json.id, rounds: [{ index: 0, completionStatus: 'Not a valid status' }] }]
   })).status, 400);
+  const rescheduledInterview = await call('PUT', `/api/candidates/${created.json.id}`, {
+    interviews: [{ ...updatedInterviewCandidate.interviews[0], completionStatus: 'Rescheduled' }]
+  });
+  assert.equal(rescheduledInterview.status, 200);
+  assert.equal(rescheduledInterview.json.interviews[0].completionStatus, 'Rescheduled');
+  const interviewTransition = rescheduledInterview.json.statusHistory.find(event => event.fromStage === 'Screening');
+  assert.equal(interviewTransition.stage, 'Interview');
   const legacyJoined = await call('PUT', `/api/candidates/${created.json.id}`, { stage: 'Joining' });
   assert.equal(legacyJoined.status, 200);
   assert.equal(legacyJoined.json.stage, 'Joined');

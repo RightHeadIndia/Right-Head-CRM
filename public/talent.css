@@ -566,6 +566,7 @@ footer { font-size:13.5px; border-top:1px solid var(--line); }
 .mis-filters select,.interview-completion-select { height:36px; padding:0 10px; border:1px solid var(--line); border-radius:7px; background:var(--surface); color:var(--ink); font-size:12px; }
 .mis-metrics { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:9px; padding:0 22px 15px; }
 .section-summary-metrics, .cv-share-summary-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); grid-auto-rows:minmax(78px,auto); padding:0 22px 13px; }
+#interviewSectionMetrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .mis-metric { min-width:0; padding:14px 16px; border:1px solid var(--line); border-top:3px solid var(--brand); border-radius:10px; background:var(--surface-muted); transition:border-color .16s ease, background-color .16s ease, transform .14s ease, box-shadow .16s ease; }
 .mis-metric span { display:block; min-height:24px; color:var(--muted); font-size:12.5px; font-weight:700; line-height:1.35; }
 .mis-metric strong { display:block; margin-top:6px; color:var(--brand); font:800 26px/1.1 Manrope,sans-serif; font-variant-numeric:tabular-nums; }

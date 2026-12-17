@@ -620,8 +620,9 @@ function cleanCandidateInput(value, partial = false) {
     if (!Array.isArray(value.statusHistory) || value.statusHistory.length > 100) return { error: 'status history is not valid' };
     clean.statusHistory = value.statusHistory.flatMap(entry => {
       const stage = entry && (LEGACY_CANDIDATE_STAGES[entry.stage] || entry.stage);
+      const fromStage = entry && (LEGACY_CANDIDATE_STAGES[entry.fromStage] || entry.fromStage);
       return entry && CANDIDATE_STAGES.includes(stage) && typeof entry.at === 'string'
-        ? [{ stage, at: entry.at, ...(typeof entry.recruiter === 'string' && entry.recruiter.trim() ? { recruiter: entry.recruiter.trim().slice(0, 200) } : {}), ...(typeof entry.company === 'string' && entry.company.trim() ? { company: entry.company.trim().slice(0, 200) } : {}) }]
+        ? [{ stage, ...(CANDIDATE_STAGES.includes(fromStage) ? { fromStage } : {}), at: entry.at, ...(typeof entry.recruiter === 'string' && entry.recruiter.trim() ? { recruiter: entry.recruiter.trim().slice(0, 200) } : {}), ...(typeof entry.company === 'string' && entry.company.trim() ? { company: entry.company.trim().slice(0, 200) } : {}) }]
         : [];
     });
   }
@@ -633,10 +634,10 @@ function cleanCandidateInput(value, partial = false) {
       if (interview?.[field] === undefined || interview[field] === null) return [];
       return [[field, String(interview[field]).trim().slice(0, max)]];
     })));
-    if (clean.interviews.some(interview => interview.completionStatus && !['Scheduled', 'Completed', 'Cancelled', 'No-show'].includes(interview.completionStatus))) return { error: 'Interview completion status must be Scheduled, Completed, Cancelled, or No-show.' };
+    if (clean.interviews.some(interview => interview.completionStatus && !['Scheduled', 'Rescheduled', 'Completed', 'Cancelled', 'No-show'].includes(interview.completionStatus))) return { error: 'Interview completion status must be Scheduled, Rescheduled, Completed, Cancelled, or No-show.' };
     if (clean.interviews.some(interview => interview.completedAt && !validDateOnly(interview.completedAt))) return { error: 'Choose a valid interview completion date.' };
   }
-  if (value.interviewCompletionStatus !== undefined && value.interviewCompletionStatus && !['Scheduled', 'Completed', 'Cancelled', 'No-show'].includes(clean.interviewCompletionStatus)) return { error: 'Interview completion status must be Scheduled, Completed, Cancelled, or No-show.' };
+  if (value.interviewCompletionStatus !== undefined && value.interviewCompletionStatus && !['Scheduled', 'Rescheduled', 'Completed', 'Cancelled', 'No-show'].includes(clean.interviewCompletionStatus)) return { error: 'Interview completion status must be Scheduled, Rescheduled, Completed, Cancelled, or No-show.' };
   return { clean };
 }
 function log(db, clientId, type, note, details) {
@@ -980,7 +981,7 @@ app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
   if (result.clean.stage && result.clean.stage !== candidate.stage) {
     const eventRecruiter = result.clean.recruiter || candidate.recruiter;
     const company = result.clean.company || candidate.company;
-    result.clean.statusHistory = [...(candidate.statusHistory || []), { stage: result.clean.stage, at: now(), ...(eventRecruiter ? { recruiter: eventRecruiter } : {}), ...(company ? { company } : {}) }].slice(-100);
+    result.clean.statusHistory = [...(candidate.statusHistory || []), { fromStage: candidate.stage, stage: result.clean.stage, at: now(), ...(eventRecruiter ? { recruiter: eventRecruiter } : {}), ...(company ? { company } : {}) }].slice(-100);
   }
   Object.assign(candidate, result.clean, { updatedAt: now() });
   save(db);
@@ -1048,7 +1049,7 @@ app.post('/api/candidates/bulk-interview-update', asyncRoute(async (req, res) =>
       if (!round || !Number.isInteger(round.index) || round.index < 0 || round.index >= interviews.length || seenIndexes.has(round.index)) return res.status(400).json({ error: 'One or more selected interview rounds are no longer available. Refresh and try again.' });
       if (!Object.prototype.hasOwnProperty.call(round, 'completionStatus') && !Object.prototype.hasOwnProperty.call(round, 'completedAt')) return res.status(400).json({ error: 'Each interview round needs a completion status or actual date update.' });
       const completionStatus = round.completionStatus;
-      if (completionStatus !== undefined && (typeof completionStatus !== 'string' || completionStatus.length > 30 || (completionStatus && !['Scheduled', 'Completed', 'Cancelled', 'No-show'].includes(completionStatus)))) return res.status(400).json({ error: 'Interview completion status must be Scheduled, Completed, Cancelled, or No-show.' });
+      if (completionStatus !== undefined && (typeof completionStatus !== 'string' || completionStatus.length > 30 || (completionStatus && !['Scheduled', 'Rescheduled', 'Completed', 'Cancelled', 'No-show'].includes(completionStatus)))) return res.status(400).json({ error: 'Interview completion status must be Scheduled, Rescheduled, Completed, Cancelled, or No-show.' });
       if (round.completedAt !== undefined && (typeof round.completedAt !== 'string' || round.completedAt.length > 30 || (round.completedAt && !validDateOnly(round.completedAt)))) return res.status(400).json({ error: 'Choose a valid interview completion date.' });
       seenIndexes.add(round.index);
       rounds.push({ index: round.index, ...(round.completionStatus !== undefined ? { completionStatus: round.completionStatus } : {}), ...(round.completedAt !== undefined ? { completedAt: round.completedAt } : {}) });
@@ -1077,7 +1078,7 @@ app.post('/api/candidates/bulk-update', asyncRoute(async (req, res) => {
   const selected = new Set(ids), timestamp = now(); let updated = 0;
   for (const candidate of db.candidates) if (selected.has(candidate.id) && candidate.stage !== stage) {
     candidate.statusHistory ||= [];
-    candidate.statusHistory.push({ stage, at: timestamp, ...(candidate.recruiter ? { recruiter: candidate.recruiter } : {}), ...(candidate.company ? { company: candidate.company } : {}) });
+    candidate.statusHistory.push({ fromStage: candidate.stage, stage, at: timestamp, ...(candidate.recruiter ? { recruiter: candidate.recruiter } : {}), ...(candidate.company ? { company: candidate.company } : {}) });
     candidate.statusHistory = candidate.statusHistory.slice(-100);
     candidate.stage = stage; candidate.updatedAt = timestamp; updated++;
   }
