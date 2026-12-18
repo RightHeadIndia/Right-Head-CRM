@@ -8,8 +8,9 @@ class FakePool {
   static failNextConnection = false;
   static failNextRead = false;
   static lastReleaseError = null;
+  static lastOptions = null;
 
-  constructor() {}
+  constructor(options) { FakePool.lastOptions = options; }
   on() {}
   async end() {}
   async query(sql, values = []) {
@@ -104,6 +105,19 @@ test('PostgreSQL SSL settings respect connection-string modes without the pg con
   assert.equal(Object.hasOwn(compatible, 'ssl'), false);
   assert.equal(postgresConnectionOptions('postgresql://user:pass@db.example.test/app', 'disable').ssl, false);
   assert.deepEqual(postgresConnectionOptions('postgresql://user:pass@db.example.test/app').ssl, { rejectUnauthorized: false });
+});
+
+test('PostgreSQL pool retires idle connections and enables TCP keepalive', async () => {
+  FakePool.records = new Map();
+  FakePool.metadata = new Map();
+  const database = await openDatabase();
+  try {
+    assert.equal(FakePool.lastOptions.idleTimeoutMillis, 10000);
+    assert.equal(FakePool.lastOptions.keepAlive, true);
+    assert.equal(FakePool.lastOptions.keepAliveInitialDelayMillis, 10000);
+  } finally {
+    await closeDatabase(database);
+  }
 });
 
 test('the implicit PostgreSQL connection selects Main CRM when both project URLs are configured', () => {

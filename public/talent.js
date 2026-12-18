@@ -583,6 +583,10 @@ function openDialog(candidate) {
       const value = candidate[field] || interviewValues[field] || (field === 'stage' ? 'Screening' : '');
       form.elements[field].value = field === 'interviewTime' ? formatInterviewTime(value) : value;
     }
+    const interviewStatus = form.elements.interviewStatus;
+    if (interviewStatus.value === '' && interviewValues.interviewStatus) {
+      interviewStatus.insertAdjacentHTML('afterbegin', `<option value="${escapeHTML(interviewValues.interviewStatus)}" selected>${escapeHTML(interviewValues.interviewStatus)}</option>`);
+    }
   } else {
     form.elements.stage.value = 'Screening';
     if (talentSession?.role === 'recruiter') form.elements.recruiter.value = talentSession.recruiter?.name || '';
@@ -1003,6 +1007,12 @@ function interviewCompletionSelect(candidate, interview, index) {
   if (value && !statuses.some(([status]) => status === value)) statuses.push([value, value]);
   return `<select class="interview-completion-select" data-interview-completion="${escapeHTML(candidate.id)}" data-interview-index="${index}" aria-label="Interview completion for ${escapeHTML(candidate.name)}">${statuses.map(([status, label]) => `<option value="${escapeHTML(status)}" ${value === status ? 'selected' : ''}>${escapeHTML(label)}</option>`).join('')}</select>`;
 }
+function interviewCandidateStatusSelect(candidate, interview, index) {
+  const value = interview.candidateStatus || candidate.interviewStatus || '';
+  const statuses = ['', 'Shortlisted', 'Shortlisted for TI', 'Interviewed', 'Awaiting Feedback', 'Rescheduled', 'Selected', 'Hold', 'Rejected'];
+  if (value && !statuses.includes(value)) statuses.push(value);
+  return `<select class="interview-candidate-status-select" data-interview-candidate-status="${escapeHTML(candidate.id)}" data-interview-index="${index}" aria-label="Candidate status for ${escapeHTML(candidate.name)}">${statuses.map(status => `<option value="${escapeHTML(status)}" ${value === status ? 'selected' : ''}>${escapeHTML(status || 'Not set')}</option>`).join('')}</select>`;
+}
 function interviewCompletionDateInput(candidate, interview, index) {
   const completionStatus = interview.completionStatus || interview.interviewCompletionStatus || '';
   const date = interview.completedAt !== undefined ? interview.completedAt : completionStatus === 'Completed' ? interview.date || candidate.interviewDate : '';
@@ -1288,11 +1298,12 @@ function renderTrackers() {
   const isOfferedInterview = row => /\boffer(?:ed)?\b|\bjoined\b/.test(interviewOutcome(row));
   const isShortlistedInterview = row => /short.?list/.test(interviewOutcome(row)) && !isRejectedInterview(row) && !isOfferedInterview(row);
   renderSectionMetrics('#interviewSectionMetrics', [
+    ['Total interviews', interviewRows.length],
     ['Shortlisted', interviewRows.filter(isShortlistedInterview).length],
     ['Offered', interviewRows.filter(row => isOfferedInterview(row) && !isRejectedInterview(row)).length],
     ['Rejected', interviewRows.filter(isRejectedInterview).length]
   ]);
-  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td>${td(candidate.name)}${td(entry.recruiter || candidate.recruiter)}${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${stageSelect(candidate)}<small class="raw-status">${escapeHTML(entry.candidateStatus || candidate.interviewStatus || candidate.stage || '')}</small></td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
+  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td>${td(candidate.name)}${td(entry.recruiter || candidate.recruiter)}${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
   $('#interviewEmpty').hidden = interviewRows.length > 0;
   const offerQuery = trackerSearch('offers');
   const offerCandidates = candidates.filter(candidate => {
@@ -2323,6 +2334,18 @@ document.querySelectorAll('[data-add-candidate]').forEach(button => button.addEv
 document.querySelectorAll('[data-export]').forEach(button => button.addEventListener('click', exportExcel));
 document.querySelectorAll('[data-search]').forEach(input => input.addEventListener('input', debounce(() => { cvSharePage = 0; importedSharePage = 0; renderTrackers(); })));
 document.querySelectorAll('#interviewRows, #offerRows, #joinedRows').forEach(body => body.addEventListener('change', async event => {
+  const candidateStatus = event.target.closest('select[data-interview-candidate-status]');
+  if (candidateStatus) {
+    const candidate = candidates.find(item => item.id === candidateStatus.dataset.interviewCandidateStatus);
+    if (!candidate) return;
+    const index = Number(candidateStatus.dataset.interviewIndex);
+    const entries = candidateInterviewEntries(candidate).map(interview => ({ ...interview }));
+    if (!Number.isInteger(index) || !entries[index]) return;
+    entries[index].candidateStatus = candidateStatus.value;
+    try { await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { interviews: entries }); await loadCandidates(); }
+    catch (error) { showError(error.message); renderTrackers(); }
+    return;
+  }
   const completedDate = event.target.closest('input[data-interview-completed-at]');
   if (completedDate) {
     const candidate = candidates.find(item => item.id === completedDate.dataset.interviewCompletedAt);
