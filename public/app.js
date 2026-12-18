@@ -38,7 +38,7 @@ const api = async (url, method = 'GET', body) => {
 async function logout() { await api('/auth/logout', 'POST', {}); location.replace('/login.html'); }
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const STAGES = { new: 'New', contacted: 'Contacted', replied: 'Replied (Blue)', onboarded: 'Onboarded (Green)', rejected: 'Said No (Red)' };
-const CALLS = { not_called: 'Not called', connected: 'Connected', no_answer: 'No answer', busy: 'Busy', callback: 'Call back' };
+const CALLS = { not_called: 'Not called', connected: 'Connected', no_answer: 'No answer', busy: 'Busy', callback: 'Call back', invalid: 'Invalid', not_reachable: 'Not reachable' };
 const COMMUNICATION = { not_contacted: 'Not contacted', contacted: 'Contacted', replied: 'Replied', not_interested: 'Not interested in communication', opted_out: 'Opted out' };
 const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v5';
 const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 130, 135, 150, 170, 190, 155, 155, 240, 190];
