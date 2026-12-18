@@ -83,13 +83,12 @@ let trackerPeriod = 'weekly';
 let activeTrackerMetric = '';
 const TALENT_VIEW_STATE_KEY = 'right-head-talent-view-state';
 const TALENT_SCROLL_STATE_KEY = 'right-head-talent-scroll-y';
-const TRACKER_TABS = ['pipeline', 'cvshares', 'interviews', 'offers', 'joined', 'weekly', 'recruiters', 'importhistory'];
+const TRACKER_TABS = ['pipeline', 'cvshares', 'interviews', 'offers', 'weekly', 'recruiters', 'importhistory'];
 const HIRING_ANALYTICS_SECTIONS = {
   pipeline: '#candidateSectionMetrics',
   cvshares: '#cvShareSectionMetrics',
   interviews: '#interviewSectionMetrics',
   offers: '#shortlistedSectionMetrics',
-  joined: '#joinedSectionMetrics',
   weekly: '#trackerMetrics',
   recruiters: '#recruiterAnalyticsMetrics',
   importhistory: '#importHistoryMetrics'
@@ -1023,7 +1022,7 @@ function interviewCompletionSelect(candidate, interview, index) {
 }
 function interviewCandidateStatusSelect(candidate, interview, index) {
   const value = interview.candidateStatus || candidate.interviewStatus || '';
-  const statuses = ['', 'Shortlisted', 'Shortlisted for TI', 'Interviewed', 'Awaiting Feedback', 'Rescheduled', 'Selected', 'Hold', 'Rejected', 'Not shortlisted', 'No-show'];
+  const statuses = ['', 'Shortlisted', 'Shortlisted for TI', 'Interviewed', 'Awaiting Feedback', 'Rescheduled', 'Selected', 'Offered', 'Joined', 'Hold', 'Rejected', 'Not shortlisted', 'No-show'];
   if (value && !statuses.includes(value)) statuses.push(value);
   return `<select class="interview-candidate-status-select" data-interview-candidate-status="${escapeHTML(candidate.id)}" data-interview-index="${index}" aria-label="Candidate status for ${escapeHTML(candidate.name)}" title="${escapeHTML(value || 'Not set')}">${statuses.map(status => `<option value="${escapeHTML(status)}" ${value === status ? 'selected' : ''}>${escapeHTML(status || 'Not set')}</option>`).join('')}</select>`;
 }
@@ -1329,12 +1328,8 @@ function renderTrackers() {
   $('#interviewEmpty').hidden = interviewRows.length > 0;
   const offerQuery = trackerSearch('offers');
   const offerCandidates = candidates.filter(candidate => {
-    const endedOrAdvanced = ['Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'].includes(candidate.stage);
-    if (endedOrAdvanced) return false;
-    const candidateStageShortlisted = isShortlistedCandidateStage(candidate.stage)
-      && dateFilterMatch(shortlistCandidateDate(candidate));
-    const interviewShortlisted = interviewShortlistEntries(candidate).some(entry => dateFilterMatch(interviewShortlistDate(candidate, entry)));
-    return (candidateStageShortlisted || interviewShortlisted)
+    return ['Selected', 'Offer', 'Offer released'].includes(candidate.stage)
+      && (dateFilterMatch(shortlistCandidateDate(candidate)) || dateFilterMatch(offerDate(candidate)))
       && candidateMatchesRecruiter(candidate) && candidateMatch(candidate, offerQuery);
   });
   offerCandidates.sort((a, b) => compareDates(shortlistCandidateDate(a), shortlistCandidateDate(b)));
@@ -1344,29 +1339,21 @@ function renderTrackers() {
     || candidateInterviewEntries(candidate).some(entry => new RegExp(`short.?list.*\\b${round.toLocaleLowerCase()}\\b`, 'i').test([entry.candidateStatus, entry.clientStatus, entry.finalCall].filter(Boolean).join(' ')))).length;
   const upcomingCandidateIds = new Set(shortlistInterviews.map(({ candidate }) => candidate.id));
   renderSectionMetrics('#shortlistedSectionMetrics', [
-    ['Shortlisted candidates', offerCandidates.length],
-    ['Shortlisted for TI', shortlistForRound('TI')],
-    ['Shortlisted for PI', shortlistForRound('PI')],
-    ['Final calls recorded', finalCallsRecorded],
-    ['Awaiting final call', offerCandidates.length - finalCallsRecorded],
-    ['Upcoming interviews', shortlistInterviews.length],
-    ['Awaiting interview schedule', offerCandidates.filter(candidate => !upcomingCandidateIds.has(candidate.id)).length]
+    ['Offered / not joined', offerCandidates.filter(candidate => ['Offer', 'Offer released'].includes(candidate.stage)).length],
+    ['Joined', offerCandidates.filter(candidate => candidate.stage === 'Joined').length],
+    ['Upcoming joining (next 30 days)', offerCandidates.filter(candidate => {
+      if (!['Offer', 'Offer released', 'Joined'].includes(candidate.stage)) return false;
+      const date = candidate.doj || shortlistCandidateDate(candidate);
+      if (!date) return false;
+      const joinDate = new Date(`${date}T12:00:00`);
+      if (Number.isNaN(joinDate.getTime())) return false;
+      const days = Math.ceil((joinDate - today) / 86400000);
+      return days >= 0 && days <= 30;
+    }).length],
+    ['Missing joining date', offerCandidates.filter(candidate => ['Offer', 'Offer released'].includes(candidate.stage) && !normalizedDateKey(candidate.doj)).length]
   ]);
   $('#offerRows').innerHTML = offerCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td>${td(c.recruiter)}${td(c.month || shortlistCandidateDate(c)?.slice(0, 7) || '')}${td(c.company)}${td(c.role)}${td(c.name)}<td>${stageSelect(c)}</td>${td(c.finalCall)}${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
   $('#offerEmpty').hidden = offerCandidates.length > 0;
-  const joinedQuery = trackerSearch('joined');
-  const joinedCandidates = candidates.filter(c => ['Offer', 'Offer released', 'Joined'].includes(c.stage)
-    && dateFilterMatch(offerDate(c)) && candidateMatchesRecruiter(c) && candidateMatch(c, joinedQuery));
-  joinedCandidates.sort((a, b) => compareDates(offerDate(a), offerDate(b)));
-  const offerStageCount = joinedCandidates.filter(candidate => ['Offer', 'Offer released'].includes(candidate.stage)).length;
-  const joinedStageCount = joinedCandidates.filter(candidate => candidate.stage === 'Joined').length;
-  renderSectionMetrics('#joinedSectionMetrics', [
-    ['Offered', offerStageCount],
-    ['Joined', joinedStageCount],
-    ['Missing joining date', joinedCandidates.filter(candidate => ['Offer', 'Offer released'].includes(candidate.stage) && !normalizedDateKey(candidate.doj)).length]
-  ]);
-  $('#joinedRows').innerHTML = joinedCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td>${td(c.recruiter)}${td(c.month || offerDate(c)?.slice(0, 7) || '')}${td(c.company)}${td(c.role)}${td(c.name)}<td>${stageSelect(c)}</td>${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
-  $('#joinedEmpty').hidden = joinedCandidates.length > 0;
   renderCvShares();
   renderImportedShareHistory();
   renderWeekly();
@@ -1667,7 +1654,7 @@ const TRACKER_METRIC_CARDS = [
   { key: 'cvShortlisted', label: 'CV Shortlisted', metrics: ['cvShortlisted'], targetTab: 'cvshares', tabLabel: 'CV Shared', hint: 'Linked CV shortlist data' },
   { key: 'interviewShortlisted', label: 'Interview Shortlisted', metrics: ['interviewShortlisted'], targetTab: 'interviews', tabLabel: 'Interview Tracker', hint: 'View interview shortlist statuses' },
   { key: 'interviewsConducted', label: 'Interviews Conducted', metrics: ['interviewsConducted'], targetTab: 'interviews', tabLabel: 'Interview Tracker', hint: 'View interview rounds' },
-  { key: 'selectedOffered', label: 'Selected / Offered', metrics: ['selected', 'offered'], targetTab: 'joined', tabLabel: 'Offered / Joined', hint: 'View offers' },
+  { key: 'selectedOffered', label: 'Selected / Offered', metrics: ['selected', 'offered'], targetTab: 'offers', tabLabel: 'Shortlisted / Offered / Joined', hint: 'View offers' },
   { key: 'cvRejected', label: 'CV Rejected', metrics: ['cvRejected'], targetTab: 'cvshares', tabLabel: 'CV Shared', hint: 'View CV shares not shortlisted' },
   { key: 'interviewRejected', label: 'Interview Rejected', metrics: ['interviewRejected'], targetTab: 'interviews', tabLabel: 'Interview Tracker', hint: 'View rejected or not shortlisted statuses' }
 ];
@@ -1709,7 +1696,7 @@ function openLinkedTrackerTab(targetTab, searchValue = '') {
     const input = document.querySelector('[data-search="cvshares"]');
     if (input) input.value = searchValue;
     cvSharePage = 0;
-  } else if (targetTab === 'interviews' || targetTab === 'offers' || targetTab === 'joined') {
+  } else if (targetTab === 'interviews' || targetTab === 'offers') {
     const input = document.querySelector(`[data-search="${targetTab}"]`);
     if (input) input.value = searchValue;
   } else if (targetTab === 'pipeline') {
@@ -2310,8 +2297,7 @@ function openHistoricalImport(contextKind = '', pasteType = '', displayLabel = '
 $('#importTracker').addEventListener('click', () => openHistoricalImport());
 const trackerImportContexts = {
   interviews: ['Interview tracker', 'Interview Tracker', 'Interview Tracker'],
-  shortlisted: ['Shortlisted / offered', 'Shortlisted Offered', 'Shortlisted'],
-  joined: ['Shortlisted / offered', 'Joined Offered', 'Joined / Offered'],
+  shortlisted: ['Shortlisted / offered', 'Shortlisted Offered', 'Shortlisted / Offered / Joined'],
   weekly: ['Weekly summary', 'Weekly Tracker', 'Weekly Summary'],
   cvshares: ['CV sharing', 'CV Shared', 'CV Shared']
 };
@@ -2355,7 +2341,7 @@ activateTrackerTab(savedTalentViewState.tab || 'cvshares', false);
 document.querySelectorAll('[data-add-candidate]').forEach(button => button.addEventListener('click', addCandidate));
 document.querySelectorAll('[data-export]').forEach(button => button.addEventListener('click', exportExcel));
 document.querySelectorAll('[data-search]').forEach(input => input.addEventListener('input', debounce(() => { cvSharePage = 0; importedSharePage = 0; renderTrackers(); })));
-document.querySelectorAll('#interviewRows, #offerRows, #joinedRows').forEach(body => body.addEventListener('change', async event => {
+document.querySelectorAll('#interviewRows, #offerRows').forEach(body => body.addEventListener('change', async event => {
   const candidateStatus = event.target.closest('select[data-interview-candidate-status]');
   if (candidateStatus) {
     const candidate = candidates.find(item => item.id === candidateStatus.dataset.interviewCandidateStatus);
@@ -2398,7 +2384,7 @@ document.querySelectorAll('#interviewRows, #offerRows, #joinedRows').forEach(bod
   try { await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { stage: select.value }); await loadCandidates(); }
   catch (error) { showError(error.message); select.value = candidate.stage; }
 }));
-document.querySelectorAll('#interviewRows, #offerRows, #joinedRows').forEach(body => body.addEventListener('click', event => {
+document.querySelectorAll('#interviewRows, #offerRows').forEach(body => body.addEventListener('click', event => {
   const button = event.target.closest('[data-edit-candidate], [data-delete-candidate]'); if (!button) return;
   const c = candidates.find(item => item.id === (button.dataset.editCandidate || button.dataset.deleteCandidate));
   if (!c) return;
