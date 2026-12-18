@@ -526,6 +526,48 @@ function render() {
   renderTrackers();
   if ($('#tracker-tabs [data-tab][aria-selected="true"]')?.dataset.tab === 'recruiters') renderRecruiterAnalytics();
 }
+function refreshTalentReportsInBackground() {
+  Promise.all([loadRecruitmentMis(), loadRecruitmentTracker()]).catch(() => {});
+}
+function applyCandidateRecord(saved) {
+  if (!saved || !saved.id) return;
+  const index = candidates.findIndex(item => item.id === saved.id);
+  if (index >= 0) candidates[index] = saved;
+  else candidates.unshift(saved);
+  renderRecruiterOptions();
+  populateYearFilters();
+  render();
+  refreshTalentReportsInBackground();
+}
+function applyCandidateDelete(id) {
+  const index = candidates.findIndex(item => item.id === id);
+  if (index >= 0) candidates.splice(index, 1);
+  selectedCandidateIds.delete(id);
+  renderRecruiterOptions();
+  populateYearFilters();
+  render();
+  refreshTalentReportsInBackground();
+}
+function applyCvShareRecord(saved) {
+  if (!saved || !saved.id) return;
+  const index = cvShares.findIndex(item => item.id === saved.id);
+  if (index >= 0) cvShares[index] = saved;
+  else cvShares.unshift(saved);
+  renderRecruiterOptions();
+  populateYearFilters();
+  render();
+  refreshTalentReportsInBackground();
+}
+function applyCvShareDelete(id) {
+  const index = cvShares.findIndex(item => item.id === id);
+  if (index >= 0) cvShares.splice(index, 1);
+  selectedCvShareIds.delete(id);
+  selectedImportedShareIds.delete(id);
+  renderRecruiterOptions();
+  populateYearFilters();
+  render();
+  refreshTalentReportsInBackground();
+}
 async function loadCandidates() {
   showError('');
   try {
@@ -559,8 +601,7 @@ async function deleteCandidate(candidate) {
   if (!confirm(`Delete ${candidate.name} and all of their interview history? This cannot be undone.`)) return;
   try {
     await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'DELETE');
-    selectedCandidateIds.delete(candidate.id);
-    await loadCandidates();
+    applyCandidateDelete(candidate.id);
   } catch (error) { $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false; }
 }
 function openDialog(candidate) {
@@ -613,7 +654,7 @@ async function submitCandidate(event) {
         ? { ...interview, ...Object.fromEntries(Object.entries(interviewFields).map(([formField, recordField]) => [recordField, values[formField] || ''])), recruiter: values.recruiter, company: values.company, role: values.role, email: values.email, phone: values.phone, remarks: values.remarks }
         : interview);
     }
-    await api(id ? `/candidates/${encodeURIComponent(id)}` : '/candidates', id ? 'PUT' : 'POST', values);
+    const savedCandidate = await api(id ? `/candidates/${encodeURIComponent(id)}` : '/candidates', id ? 'PUT' : 'POST', values);
     $('#candidateDialog').close();
     if (!id) {
       $('#search').value = '';
@@ -623,7 +664,7 @@ async function submitCandidate(event) {
       persistDateFilters();
       activateTrackerTab('pipeline');
     }
-    await loadCandidates();
+    applyCandidateRecord(savedCandidate);
   } catch (error) {
     $('#formError').textContent = error.message;
   } finally {
@@ -772,7 +813,7 @@ $('#cvShareRows').addEventListener('click', async event => {
   if (edit) { const share = cvShares.find(item => item.id === edit.dataset.editCvShare); if (share) openCvShareDialog(share); return; }
   if (!remove) return;
   const share = cvShares.find(item => item.id === remove.dataset.deleteCvShare); if (!share || !confirm(`Delete the CV share for ${share.candidateName}?`)) return;
-  try { await api(`/ta-cv-shares/${encodeURIComponent(share.id)}`, 'DELETE'); await loadCvShares(); }
+  try { await api(`/ta-cv-shares/${encodeURIComponent(share.id)}`, 'DELETE'); applyCvShareDelete(share.id); }
   catch (error) { $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false; }
 });
 $('#cvShareRows').addEventListener('change', async event => {
@@ -786,7 +827,7 @@ $('#cvShareRows').addEventListener('change', async event => {
     try {
       Object.assign(share, await api(`/ta-cv-shares/${encodeURIComponent(share.id)}`, 'PUT', { cvStage: stageSelect.value }));
       render();
-      await Promise.all([loadRecruitmentMis(), loadRecruitmentTracker()]);
+      refreshTalentReportsInBackground();
       $('#workspaceMessage').textContent = 'CV stage updated.';
       $('#workspaceMessage').hidden = false;
     } catch (error) {
@@ -849,7 +890,7 @@ $('#importedShareRows').addEventListener('click', async event => {
   if (!remove) return;
   const share = cvShares.find(item => item.id === remove.dataset.deleteImportedShare);
   if (!share || !confirm(`Delete the imported CV share for ${share.candidateName}? This also removes it from CV Shared.`)) return;
-  try { await api(`/ta-cv-shares/${encodeURIComponent(share.id)}`, 'DELETE'); await loadCvShares(); }
+  try { await api(`/ta-cv-shares/${encodeURIComponent(share.id)}`, 'DELETE'); applyCvShareDelete(share.id); }
   catch (error) { $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false; }
 });
 $('#importedShareRows').addEventListener('change', event => {
@@ -1332,7 +1373,7 @@ function renderTrackers() {
       && (dateFilterMatch(shortlistCandidateDate(candidate)) || dateFilterMatch(offerDate(candidate)))
       && candidateMatchesRecruiter(candidate) && candidateMatch(candidate, offerQuery);
   });
-  offerCandidates.sort((a, b) => compareDates(shortlistCandidateDate(a), shortlistCandidateDate(b)));
+  offerCandidates.sort((a, b) => compareDates(a.createdAt, b.createdAt) || String(a.name).localeCompare(String(b.name)));
   const shortlistInterviews = offerCandidates.flatMap(candidate => candidateInterviewEntries(candidate).filter(entry => isUpcomingInterview(candidate, entry, today)));
   const finalCallsRecorded = offerCandidates.filter(candidate => String(candidate.finalCall || '').trim()).length;
   const shortlistForRound = round => offerCandidates.filter(candidate => candidate.stage === `Shortlisted for ${round}`
@@ -1854,8 +1895,8 @@ async function submitCvShare(event) {
   const button = $('#saveCvShare'); button.disabled = true;
   try {
     values.recruiter = talentSession?.role === 'recruiter' ? talentSession.recruiter?.name || '' : await saveRecruiterName(values.recruiter);
-    await api(id ? `/ta-cv-shares/${encodeURIComponent(id)}` : '/ta-cv-shares', id ? 'PUT' : 'POST', values);
-    $('#cvShareDialog').close(); await loadCvShares();
+    const savedShare = await api(id ? `/ta-cv-shares/${encodeURIComponent(id)}` : '/ta-cv-shares', id ? 'PUT' : 'POST', values);
+    $('#cvShareDialog').close(); applyCvShareRecord(savedShare);
     $('#workspaceMessage').textContent = id ? 'CV share updated.' : 'CV share saved.'; $('#workspaceMessage').hidden = false;
   } catch (error) { $('#cvShareFormError').textContent = error.message; }
   finally { button.disabled = false; }
@@ -2350,7 +2391,7 @@ document.querySelectorAll('#interviewRows, #offerRows').forEach(body => body.add
     const entries = candidateInterviewEntries(candidate).map(interview => ({ ...interview }));
     if (!Number.isInteger(index) || !entries[index]) return;
     entries[index].candidateStatus = candidateStatus.value;
-    try { await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { interviews: entries }); await loadCandidates(); }
+    try { applyCandidateRecord(await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { interviews: entries })); }
     catch (error) { showError(error.message); renderTrackers(); }
     return;
   }
@@ -2362,7 +2403,7 @@ document.querySelectorAll('#interviewRows, #offerRows').forEach(body => body.add
     const entries = candidateInterviewEntries(candidate).map(interview => ({ ...interview }));
     if (!Number.isInteger(index) || !entries[index]) return;
     entries[index].completedAt = completedDate.value;
-    try { await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { interviews: entries }); await loadCandidates(); }
+    try { applyCandidateRecord(await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { interviews: entries })); }
     catch (error) { showError(error.message); renderTrackers(); }
     return;
   }
@@ -2375,13 +2416,13 @@ document.querySelectorAll('#interviewRows, #offerRows').forEach(body => body.add
     if (!Number.isInteger(index) || !entries[index]) return;
     entries[index].completionStatus = completion.value;
     if (completion.value === 'Completed' && !entries[index].completedAt) entries[index].completedAt = entries[index].date || candidate.interviewDate || '';
-    try { await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { interviews: entries }); await loadCandidates(); }
+    try { applyCandidateRecord(await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { interviews: entries })); }
     catch (error) { showError(error.message); renderTrackers(); }
     return;
   }
   const select = event.target.closest('select[data-candidate-stage]'); if (!select) return;
   const candidate = candidates.find(c => c.id === select.dataset.candidateStage); if (!candidate) return;
-  try { await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { stage: select.value }); await loadCandidates(); }
+  try { applyCandidateRecord(await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { stage: select.value })); }
   catch (error) { showError(error.message); select.value = candidate.stage; }
 }));
 document.querySelectorAll('#interviewRows, #offerRows').forEach(body => body.addEventListener('click', event => {

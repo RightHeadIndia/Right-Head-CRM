@@ -388,12 +388,16 @@ async function renderDashboard() {
 
 // ---------- list pages ----------
 function renderList() {
+  // Re-rendering replaces the table, which would otherwise reset the scroll
+  // position. Remember where the user was scrolled to and restore it after.
+  const scrollBefore = window.scrollY;
+  const tableWrapBefore = $('.client-table-wrap')?.scrollTop || 0;
   const cfg = PAGES[page] || PAGES.clients;
   const q = $('#search').value.trim().toLocaleLowerCase();
   let rows = clients.filter(cfg.filter);
   if (q) rows = rows.filter(c => [c.name, c.company, c.phone, c.email, ...(c.alternateEmails || []), c.location, c.source, c.notes, c.stage, STAGES[c.stage], c.communicationStatus, COMMUNICATION[c.communicationStatus], c.callStatus, CALLS[c.callStatus]]
     .some(value => String(value || '').toLocaleLowerCase().includes(q)));
-  rows.sort(cfg.sort || ((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+  rows.sort(cfg.sort || ((a, b) => String(a.createdAt || a.updatedAt || '').localeCompare(String(b.createdAt || b.updatedAt || '')) || String(a.name).localeCompare(String(b.name))));
   const isClientList = page === 'clients' || page === 'calls';
   const selected = id => $(`#${id}`)?.value || '';
   const stage = selected('stageF'), communication = selected('communicationF'), call = selected('callF');
@@ -473,6 +477,9 @@ function renderList() {
   </tbody></table></div>${total > rows.length ? `<div class="actions" style="justify-content:center"><button class="btn" onclick="listLimit+=200;renderList()">Show more (${total - rows.length} not shown)</button></div>` : ''}`;
   initClientTableColumnResizers();
   updateClientSelectionUI();
+  const tableWrapAfter = $('.client-table-wrap');
+  if (tableWrapAfter && tableWrapBefore) tableWrapAfter.scrollTop = tableWrapBefore;
+  else if (scrollBefore) window.scrollTo(0, scrollBefore);
 }
 function clearClientFilters() {
   ['stageF', 'communicationF', 'callF', 'emailSharedF', 'credentialsSharedF', 'followUpF', 'dateAddedF'].forEach(id => { const input = $(`#${id}`); if (input) input.value = ''; });
@@ -597,9 +604,8 @@ async function quick(id, patch) {
     const index = clients.findIndex(c => c.id === id);
     if (index >= 0) clients[index] = updated;
     renderNav(); render();
-    await refresh();
     toast('Updated');
-    render();
+    refresh().then(() => { renderNav(); render(); }).catch(() => {});
   } catch (error) {
     if (error.status === 409) {
       const latest = error.data?.latest;
@@ -750,7 +756,8 @@ async function saveClient(id) {
   closeModal();
   if (!id) { $('#search').value = ''; page = 'clients'; location.hash = 'clients'; }
   renderNav(); render();
-  await refresh(); toast('Saved'); renderNav(); render();
+  toast('Saved');
+  refresh().then(() => { renderNav(); render(); }).catch(() => {});
 }
 async function delClient(id) {
   if (!confirm('Delete this client permanently?')) return;
