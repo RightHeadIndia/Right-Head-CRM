@@ -142,13 +142,61 @@ test('candidate pipeline supports validation, updates, and deletion', async () =
   assert.equal(rescheduledInterview.json.interviews[0].completionStatus, 'Rescheduled');
   const interviewTransition = rescheduledInterview.json.statusHistory.find(event => event.fromStage === 'Screening');
   assert.equal(interviewTransition.stage, 'Interview');
+  const trackerStatusUpdate = await call('PUT', `/api/candidates/${created.json.id}`, {
+    interviews: [{ ...rescheduledInterview.json.interviews[0], candidateStatus: 'Shortlisted for TI' }]
+  });
+  assert.equal(trackerStatusUpdate.status, 200);
+  assert.equal(trackerStatusUpdate.json.stage, 'Shortlisted');
+  assert.equal(trackerStatusUpdate.json.statusHistory.at(-1).fromStage, 'Interview');
+  assert.equal(trackerStatusUpdate.json.statusHistory.at(-1).stage, 'Shortlisted');
+  const holdStatusUpdate = await call('PUT', `/api/candidates/${created.json.id}`, {
+    interviews: [{ ...trackerStatusUpdate.json.interviews[0], candidateStatus: 'Hold' }]
+  });
+  assert.equal(holdStatusUpdate.json.stage, 'Shortlisted');
+  const notShortlistedUpdate = await call('PUT', `/api/candidates/${created.json.id}`, {
+    interviews: [{ ...holdStatusUpdate.json.interviews[0], candidateStatus: 'Not Shortlisted, Poor communication' }]
+  });
+  assert.equal(notShortlistedUpdate.json.stage, 'Rejected');
+  const noShowUpdate = await call('PUT', `/api/candidates/${created.json.id}`, {
+    interviews: [{ ...notShortlistedUpdate.json.interviews[0], candidateStatus: 'NO show' }]
+  });
+  assert.equal(noShowUpdate.json.stage, 'Rejected');
+  const offeredUpdate = await call('PUT', `/api/candidates/${created.json.id}`, {
+    interviews: [{ ...noShowUpdate.json.interviews[0], candidateStatus: 'Offered' }]
+  });
+  assert.equal(offeredUpdate.json.stage, 'Offer');
+  const selectedUpdate = await call('PUT', `/api/candidates/${created.json.id}`, {
+    interviews: [{ ...offeredUpdate.json.interviews[0], candidateStatus: 'Selected' }]
+  });
+  assert.equal(selectedUpdate.json.stage, 'Shortlisted');
   const legacyJoined = await call('PUT', `/api/candidates/${created.json.id}`, { stage: 'Joining' });
   assert.equal(legacyJoined.status, 200);
   assert.equal(legacyJoined.json.stage, 'Joined');
   assert.equal((await call('PUT', `/api/candidates/${created.json.id}`, { stage: 'Unknown' })).status, 400);
-  assert.equal((await call('GET', '/api/candidates')).json[0].id, created.json.id);
+  const listedCandidates = await call('GET', '/api/candidates');
+  assert.equal(listedCandidates.json[0].id, created.json.id);
+  assert.equal(listedCandidates.json[0].stage, 'Joined', 'a newer manual stage is not replaced by an older tracker outcome');
   assert.equal((await call('DELETE', `/api/candidates/${created.json.id}`)).status, 200);
   assert.equal((await call('DELETE', `/api/candidates/${created.json.id}`)).status, 404);
+  const staleTrackerCandidate = await call('POST', '/api/candidates', {
+    name: 'Tracker Outcome Reconciliation', role: 'Engineer', recruiter: 'Rashi', stage: 'Screening',
+    interviews: [{ date: '2026-07-10', recruiter: 'Rashi', candidateStatus: 'Shortlisted for TI' }]
+  });
+  assert.equal(staleTrackerCandidate.status, 200);
+  assert.equal(staleTrackerCandidate.json.stage, 'Screening');
+  const reconciledCandidate = (await call('GET', '/api/candidates')).json.find(candidate => candidate.id === staleTrackerCandidate.json.id);
+  assert.equal(reconciledCandidate.stage, 'Shortlisted');
+  assert.equal(reconciledCandidate.statusHistory.at(-1).stage, 'Shortlisted');
+  assert.equal((await call('DELETE', `/api/candidates/${staleTrackerCandidate.json.id}`)).status, 200);
+  const legacyTrackerOutcome = await call('POST', '/api/candidates', {
+    name: 'Legacy Tracker Outcome', role: 'Engineer', recruiter: 'Rashi', stage: 'Screening',
+    interviewStatus: 'Shortlisted for TI',
+    interviews: [{ date: '2026-07-11', recruiter: 'Rashi' }]
+  });
+  assert.equal(legacyTrackerOutcome.status, 200);
+  const reconciledLegacyOutcome = (await call('GET', '/api/candidates')).json.find(candidate => candidate.id === legacyTrackerOutcome.json.id);
+  assert.equal(reconciledLegacyOutcome.stage, 'Shortlisted');
+  assert.equal((await call('DELETE', `/api/candidates/${legacyTrackerOutcome.json.id}`)).status, 200);
   const crmLogin = await call('POST', '/api/auth/login', {
     product: 'crm', email: 'contact@righthead.in', password: CRM_PASSWORD
   });

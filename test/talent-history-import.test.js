@@ -157,6 +157,33 @@ test('does not infer interview recruiter from another column when the recruiter 
   assert.equal(candidate.recruiter, '');
 });
 
+test('Interview Tracker imports set only final candidate outcomes and preserve stages for in-progress statuses', () => {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['Candidate', 'Company', 'Profile', 'Candidate Status', 'Client Status'],
+    ['Shortlisted Sam', 'Acme', 'Engineer', 'Shortlisted for TI', ''],
+    ['Selected Alex', 'Acme', 'Engineer', 'Selected', ''],
+    ['Offer May', 'Acme', 'Engineer', 'Offered', ''],
+    ['Rejected Pat', 'Acme', 'Engineer', 'Not shortlisted, poor communication', ''],
+    ['No-show Lee', 'Acme', 'Engineer', 'NO show', ''],
+    ['Progress Kim', 'Acme', 'Engineer', 'Hold', '']
+  ]), 'Interview Tracker');
+  const db = {
+    candidates: [{ id: 'existing-offer', name: 'Progress Kim', company: 'Acme', role: 'Engineer', stage: 'Offer', interviews: [], statusHistory: [] }],
+    taHistoricalImports: []
+  };
+  const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+  importWorkbook(db, buffer, ['Interview Tracker'], 'outcomes.xlsx');
+  const stageOf = name => db.candidates.find(candidate => candidate.name === name).stage;
+
+  assert.equal(stageOf('Shortlisted Sam'), 'Shortlisted');
+  assert.equal(stageOf('Selected Alex'), 'Shortlisted');
+  assert.equal(stageOf('Offer May'), 'Offer');
+  assert.equal(stageOf('Rejected Pat'), 'Rejected');
+  assert.equal(stageOf('No-show Lee'), 'Rejected');
+  assert.equal(stageOf('Progress Kim'), 'Offer');
+});
+
 test('reimporting an already imported workbook checks its rows without duplicating archive or candidate rows', () => {
   const buffer = fixtureWorkbook(), db = { candidates: [], taHistoricalImports: [] }, names = extractWorkbook(buffer).detected.map(sheet => sheet.name);
   importWorkbook(db, buffer, names, 'fixture.xlsx');

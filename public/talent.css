@@ -163,6 +163,8 @@ h1 { margin-top: 12px; font-size: 35px; line-height: 1.2; }
 .tracker-view td:first-child { min-width: 130px; }
 .tracker-view td:first-child:has(input[type="checkbox"]) { width: 44px; min-width: 44px; padding-right: 8px; padding-left: 12px; }
 #interviewsView .table-wrap th:nth-child(13), #interviewsView .table-wrap td:nth-child(13) { width: 300px; min-width: 300px; max-width: 360px; }
+#interviewsView .table-wrap th:nth-child(10), #interviewsView .table-wrap td:nth-child(10) { width: 190px; min-width: 190px; max-width: 220px; }
+.interview-candidate-status-select { display:block; width:100%; min-width:0; max-width:100%; overflow:hidden; padding-right:24px; border-color:var(--brand-border)!important; border-radius:8px!important; background:var(--surface-muted)!important; color:var(--ink)!important; font-size:12px!important; text-overflow:ellipsis; white-space:nowrap; }
 .week-picker { display: grid; gap: 4px; color: var(--muted); font-size: 10px; font-weight: 700; }
 .week-picker input { height: 36px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 11px; }
 .weekly-message { margin: 0 22px 14px; padding: 10px 12px; border: 1px solid var(--brand-border); border-radius: 6px; background: var(--brand-soft); color: var(--brand); font-size: 11px; }

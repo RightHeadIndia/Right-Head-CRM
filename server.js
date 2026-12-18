@@ -10,7 +10,7 @@ const { openDatabase: openSQLiteDatabase, readDatabase: readSQLiteDatabase, writ
 const { openDatabase: openPostgresDatabase, readDatabase: readPostgresDatabase, readFreshDatabase: readFreshPostgresDatabase, writeDatabase: writePostgresDatabase, readRecord: readPostgresRecord, updateRecords: updatePostgresRecords, flush: flushPostgres, closeDatabase, tryAdvisoryLock } = require('./lib/database-postgres');
 const { waitForPostgresWrites } = require('./lib/postgres-response-barrier');
 const { mergeDatabaseViews, splitDatabaseViews } = require('./lib/database-merge');
-const { importWorkbook: importHistoricalWorkbook, rebuildWorkbook: rebuildHistoricalWorkbook, extractWorkbook: extractHistoricalWorkbook, dateOnly } = require('./lib/talent-history-import');
+const { importWorkbook: importHistoricalWorkbook, rebuildWorkbook: rebuildHistoricalWorkbook, extractWorkbook: extractHistoricalWorkbook, dateOnly, finalInterviewStage } = require('./lib/talent-history-import');
 const { buildRecruitmentMisReport, buildRecruitmentTracker, filtersFrom: talentMisFiltersFrom, dateKey: talentMisDateKey, calendarWeeks } = require('./lib/talent-mis');
 const { inferExplicitCvStage } = require('./lib/cv-stage');
 const recruitIq = require('./lib/recruit-iq');
@@ -502,6 +502,29 @@ function candidateImportStage(stage) {
   if (/interview/.test(key)) return 'Interview';
   return 'Screening';
 }
+function latestFinalInterviewOutcome(candidate) {
+  const legacy = {
+    date: candidate.interviewDate,
+    candidateStatus: candidate.interviewStatus,
+    clientStatus: candidate.clientStatus,
+    finalCall: candidate.finalCall
+  };
+  const interviews = Array.isArray(candidate.interviews) && candidate.interviews.length
+    ? candidate.interviews
+    : [legacy];
+  return interviews.map((interview, index) => ({
+    interview,
+    index,
+    date: dateOnly(interview.date || candidate.interviewDate),
+    stage: finalInterviewStage([
+      interview.candidateStatus || candidate.interviewStatus,
+      interview.clientStatus || candidate.clientStatus,
+      interview.finalCall || candidate.finalCall
+    ].filter(Boolean).join(' '))
+  })).filter(item => item.stage)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.index - b.index)
+    .at(-1) || null;
+}
 const CV_SHARE_STAGES = [
   'Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'
 ];
@@ -689,6 +712,14 @@ function applyClientUpdate(db, client, patch) {
     'emailShared', 'credentialsShared'
   ];
   fields.forEach(field => { if (patch[field] !== undefined) client[field] = patch[field]; });
+
+  if (patch.emailShared === true && !before.emailShared) {
+    sendSharedEmailNotification(db, client, 'email');
+  }
+  if (patch.credentialsShared === true && !before.credentialsShared) {
+    sendSharedEmailNotification(db, client, 'credentials');
+  }
+
   if (client.communicationStatus === 'opted_out') client.optedOut = true;
   if (client.optedOut) {
     client.communicationStatus = 'opted_out';
@@ -838,6 +869,24 @@ app.get('/api/candidates', asyncRoute(async (req, res) => {
   for (const candidate of candidates) {
     if (LEGACY_CANDIDATE_STAGES[candidate.stage]) { candidate.stage = LEGACY_CANDIDATE_STAGES[candidate.stage]; migrated = true; }
     for (const event of candidate.statusHistory || []) if (LEGACY_CANDIDATE_STAGES[event.stage]) { event.stage = LEGACY_CANDIDATE_STAGES[event.stage]; migrated = true; }
+    const outcome = latestFinalInterviewOutcome(candidate);
+    if (outcome && outcome.stage !== candidate.stage) {
+      const latestHistory = candidate.statusHistory?.at(-1);
+      const historyDate = dateOnly(latestHistory?.at || latestHistory?.date || '').slice(0, 10);
+      const interviewDate = outcome.date.slice(0, 10);
+      if (latestHistory?.fromStage && latestHistory.stage === candidate.stage && historyDate && (!interviewDate || historyDate > interviewDate)) continue;
+      const at = /^\d{4}-\d{2}-\d{2}$/.test(interviewDate) ? `${interviewDate}T12:00:00.000Z` : now();
+      candidate.statusHistory ||= [];
+      candidate.statusHistory.push({
+        fromStage: candidate.stage, stage: outcome.stage, at,
+        ...(outcome.interview.recruiter || candidate.recruiter ? { recruiter: outcome.interview.recruiter || candidate.recruiter } : {}),
+        ...(outcome.interview.company || candidate.company ? { company: outcome.interview.company || candidate.company } : {})
+      });
+      candidate.statusHistory = candidate.statusHistory.slice(-100);
+      candidate.stage = outcome.stage;
+      candidate.updatedAt = now();
+      migrated = true;
+    }
   }
   if (migrated) { save(db); await flush(database); }
   const visible = account ? candidates.filter(row => recruiterOwns(row, account.name)) : candidates;
@@ -977,6 +1026,15 @@ app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
       usedIds.add(id);
       return { ...interview, ...(account ? { recruiter: existingInterview?.recruiter || account.name } : {}), id };
     });
+    if (result.clean.stage === undefined) {
+      for (let index = 0; index < result.clean.interviews.length; index++) {
+        const interview = result.clean.interviews[index];
+        const existing = previous.find(item => item.id === interview.id) || previous[index];
+        if (existing?.candidateStatus === interview.candidateStatus) continue;
+        const stage = finalInterviewStage(interview.candidateStatus);
+        if (stage) result.clean.stage = stage;
+      }
+    }
   }
   if (result.clean.stage && result.clean.stage !== candidate.stage) {
     const eventRecruiter = result.clean.recruiter || candidate.recruiter;
@@ -2856,6 +2914,56 @@ function gmailConfigured() {
     (process.env.GMAIL_CLIENT_SECRET || '').trim() &&
     (process.env.GMAIL_REFRESH_TOKEN || '').trim()
   );
+}
+
+async function sendSharedEmailNotification(db, client, type) {
+  const s = db.settings.smtp || {};
+  const smtpConfigured = Boolean(s.host && s.user && s.pass);
+  const useGmail = gmailConfigured();
+  const resendConfigured = Boolean((process.env.RESEND_API_KEY || '').trim());
+  const configured = useGmail || smtpConfigured || resendConfigured;
+
+  if (!configured) return false;
+
+  const clientEmail = (client.email || '').trim();
+  if (!clientEmail) return false;
+
+  const clientName = client.name || client.company || 'Client';
+  const companyName = db.settings.company || 'Our Company';
+
+  let subject, html;
+  if (type === 'shared') {
+    subject = `${companyName} has shared information with you`;
+    html = `<p>Dear ${clientName},</p>
+<p>We have shared some information with you. Please log in to your client portal to view the details.</p>
+<p>If you have any questions, please don't hesitate to reach out.</p>
+<p>Best regards,<br>${companyName}</p>`;
+  } else if (type === 'credentials') {
+    subject = `${companyName} has shared your credentials`;
+    html = `<p>Dear ${clientName},</p>
+<p>Your login credentials have been shared with you. Please check your email for the details and log in to your client portal.</p>
+<p>For security reasons, we recommend changing your password after your first login.</p>
+<p>Best regards,<br>${companyName}</p>`;
+  } else {
+    return false;
+  }
+
+  const mail = {
+    from: s.from || s.user || process.env.RESEND_FROM_EMAIL || 'noreply@righthead.in',
+    to: clientEmail,
+    subject,
+    html
+  };
+
+  try {
+    if (useGmail) await sendWithGmail(mail);
+    else if (smtpConfigured) await buildTransport(s).sendMail({ ...mail, from: s.from || s.user, replyTo: s.from || s.user });
+    else await sendWithResend(mail);
+    return true;
+  } catch (error) {
+    console.error(`Failed to send ${type} email notification:`, error.message);
+    return false;
+  }
 }
 
 async function sendWithGmail({ to, subject, text, html, replyTo = '', threading = {} }) {
