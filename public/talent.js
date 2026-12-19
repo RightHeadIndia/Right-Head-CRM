@@ -1047,6 +1047,10 @@ function trackerOutcomeStage(candidate, interview) {
   if (['Offer', 'Offer released', 'Joined'].includes(candidate.stage)) return 'Offer';
   return isShortlistedCandidateStage(candidate.stage) ? 'Shortlisted' : null;
 }
+function candidateFinalStatusLabel(stage) {
+  const labels = { Shortlisted: 'Interview Shortlisted', Rejected: 'Rejected', Offer: 'Selected / Offered' };
+  return stage ? (labels[stage] || stage) : 'In Progress';
+}
 function isUpcomingInterview(candidate, entry, today = localDateKey(new Date())) {
   const date = normalizedDateKey(entry.date || candidate.interviewDate);
   return Boolean(date && date >= today && !['completed', 'cancelled', 'no-show'].includes(interviewStatus(entry)));
@@ -1365,7 +1369,7 @@ function renderTrackers() {
     ['Offered', uniqueInterviewCandidatesAtStages(['Offer', 'Offer released', 'Joined'])],
     ['Rejected', uniqueInterviewCandidatesAtStages(['Rejected'])]
   ]);
-  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td>${td(candidate.name)}${td(entry.recruiter || candidate.recruiter)}${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
+  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td>${td(candidate.name)}${td(entry.recruiter || candidate.recruiter)}${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td>${td(entry.clientStatus || candidate.clientStatus)}<td>${escapeHTML(candidateFinalStatusLabel(trackerOutcomeStage(candidate, entry)))}</td>${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
   $('#interviewEmpty').hidden = interviewRows.length > 0;
   const offerQuery = trackerSearch('offers');
   const offerCandidates = candidates.filter(candidate => {

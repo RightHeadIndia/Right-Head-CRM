@@ -207,7 +207,8 @@ let reportDays = 30;
 async function renderReports() {
   const r = await api('/reports?days=' + reportDays);
   const c = r.clients, d = r.deals, a = r.activity;
-  const stageMax = Math.max(1, ...Object.values(c.stages)), callMax = Math.max(1, ...Object.values(c.calls));
+  const stageMax = Math.max(1, ...Object.values(c.stages)), callMax = Math.max(1, ...Object.keys(CALLS).map(k => Number(c.calls?.[k] || 0)));
+  const commMax = Math.max(1, ...Object.keys(COMMUNICATION).map(k => Number(c.communication?.[k] || 0)));
   const dealMax = Math.max(1, ...d.stages.map(s => s.value)), monthMax = Math.max(1, ...d.months.map(m => m.value));
   $('#view').innerHTML = `<div class="toolbar">
     <select onchange="reportDays=this.value;renderReports()">${[[7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], [365, 'Last 12 months']].map(([v, l]) => `<option value="${v}" ${+reportDays === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -228,7 +229,8 @@ async function renderReports() {
   <div class="grid cols">
     <div class="panel"><h3>Client funnel (current)</h3>${Object.keys(STAGES).map(k => barRow(STAGES[k].split(' ')[0] === 'Said' ? 'Said No' : STAGES[k].split(' ')[0], c.stages[k], stageMax)).join('')}
       <div class="empty">During the selected period: ${c.onboardedInRange} moved to Onboarded and ${c.rejectedInRange} moved to Said No.</div></div>
-    <div class="panel"><h3>Calling outcomes (now)</h3>${Object.keys(CALLS).map(k => barRow(CALLS[k], c.calls[k], callMax)).join('')}</div>
+    <div class="panel"><h3>Calling outcomes (now)</h3>${Object.keys(CALLS).map(k => barRow(CALLS[k], Number(c.calls?.[k] || 0), callMax)).join('')}</div>
+    <div class="panel"><h3>Communication status (now)</h3>${Object.keys(COMMUNICATION).map(k => barRow(COMMUNICATION[k], Number(c.communication?.[k] || 0), commMax)).join('')}</div>
     <div class="panel"><h3>Team activity (period)</h3>
       ${[['call', 'Call updates'], ['reply', 'Client replies'], ['mail', 'Emails sent'], ['note', 'Notes'], ['stage', 'Stage changes'], ['task', 'Task events'], ['deal', 'Deal events']].map(([k, l]) => barRow(l, a[k], Math.max(1, ...Object.values(a)))).join('')}</div>
     <div class="panel"><h3>Campaign performance (period)</h3>

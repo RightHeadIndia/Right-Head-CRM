@@ -551,14 +551,38 @@ function cleanCvShareInput(value, partial = false, validateEmail = true) {
   }
   return { clean };
 }
-const CALLS = ['not_called', 'connected', 'no_answer', 'busy', 'callback'];
+const CALLS = ['not_called', 'connected', 'no_answer', 'busy', 'callback', 'invalid', 'not_reachable'];
 const EMAIL_FOLLOW_UP_HOURS = 48;
 const LEGACY_SEQUENCE_DAYS = [1, 2, 4, 7, 10];
 const PREVIOUS_SEQUENCE_DAYS = [1, 3, 5, 7, 9];
 const SEQUENCE_DAYS = [0, 2, 4, 6, 8];
 const CLIENT_TEXT_LIMITS = { name: 200, company: 200, phone: 50, email: 254, source: 500, location: 200, notes: 6000, followUp: 40, lastReply: 6000 };
-const COMMUNICATION = ['not_contacted', 'contacted', 'replied', 'not_interested', 'opted_out'];
+const COMMUNICATION_BUCKETS = [
+  'not_contacted',
+  'interested',
+  'not_interested',
+  'connect_later',
+  'own_software_team',
+  'currently_not_looking',
+  'cut_the_call'
+];
+const COMMUNICATION = [
+  ...COMMUNICATION_BUCKETS,
+  'contacted',
+  'replied',
+  'opted_out'
+];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const communicationStatusOf = client => {
+  if (client.optedOut || client.communicationStatus === 'opted_out' || client.communicationStatus === 'not_interested') return 'not_interested';
+  if (client.communicationStatus === 'replied') return 'interested';
+  return COMMUNICATION_BUCKETS.includes(client.communicationStatus) ? client.communicationStatus : 'not_contacted';
+};
+const isCommunicationNotInterested = client => communicationStatusOf(client) === 'not_interested';
+const isCommunicationInterested = client => {
+  if (isCommunicationNotInterested(client)) return false;
+  return communicationStatusOf(client) === 'interested' || client.stage === 'replied' || client.stage === 'onboarded';
+};
 function emailAddresses(client) {
   return [...new Set([client.email, ...(Array.isArray(client.alternateEmails) ? client.alternateEmails : [])]
     .filter(email => typeof email === 'string' && EMAIL_PATTERN.test(email.trim()))
@@ -720,6 +744,9 @@ function applyClientUpdate(db, client, patch) {
     sendSharedEmailNotification(db, client, 'credentials');
   }
 
+  if (patch.optedOut === undefined && patch.communicationStatus !== undefined && patch.communicationStatus !== 'opted_out') {
+    client.optedOut = false;
+  }
   if (client.communicationStatus === 'opted_out') client.optedOut = true;
   if (client.optedOut) {
     client.communicationStatus = 'opted_out';
@@ -1830,11 +1857,21 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
     if (match[3]) { if (hour === 12) hour = 0; if (match[3].toLowerCase() === 'pm') hour += 12; }
     return hour <= 23 && Number(match[2]) <= 59 ? `${String(hour).padStart(2, '0')}:${match[2]}` : raw;
   };
+  const interviewFinalStatus = (i, c) => {
+    const outcome = finalInterviewStage([i.candidateStatus || c.interviewStatus, i.clientStatus || c.clientStatus, i.finalCall || c.finalCall].filter(Boolean).join(' '));
+    if (outcome) return outcome;
+    const stage = stageOf(c);
+    return ['Not shortlisted', 'Rejected'].includes(stage) ? 'Rejected'
+      : ['Offer', 'Offer released', 'Joined', 'Selected'].includes(stage) ? 'Selected / Offered'
+      : ['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI'].includes(stage) ? 'Shortlisted'
+      : 'In Progress';
+  };
   const interviewRows = candidates.flatMap(c => (c.interviews?.length ? c.interviews : [{ date: c.interviewDate, company: c.company, role: c.role, recruiter: c.recruiter, mode: c.interviewMode, time: c.interviewTime, candidateStatus: c.interviewStatus || c.stage, clientStatus: c.clientStatus, email: c.email, phone: c.phone, contactDetails: c.contactDetails, remarks: c.remarks || c.feedback }]).map(i => ({
     Candidate: c.name || '', Recruiter: i.recruiter || c.recruiter || '', 'Interview Date': formatInterviewDate(i.date || c.interviewDate),
     Company: i.company || c.company || '', Profile: i.role || c.role || '', Mode: i.mode || c.interviewMode || '',
     Time: interviewTime(i.time || c.interviewTime), 'Candidate Status': i.candidateStatus || c.interviewStatus || stageOf(c) || '',
     'Client Status': i.clientStatus || c.clientStatus || '',
+    'Final Status': interviewFinalStatus(i, c),
     'Contact Details': interviewContact(i, c),
     Remarks: i.remarks || c.remarks || c.feedback || ''
   })));
@@ -2352,7 +2389,21 @@ app.post('/api/clients/import', (req, res) => {
 // ---------- dashboard ----------
 app.get('/api/dashboard', (req, res) => {
   const db = load(['clients', 'campaigns']);
-  const cs = db.clients;
+  const from = validDateOnly(String(req.query.from || '')) ? String(req.query.from) : '';
+  const to = validDateOnly(String(req.query.to || '')) ? String(req.query.to) : '';
+  const clientAddedDate = c => c.dateAdded || String(c.createdAt || '').slice(0, 10);
+  const cs = (from || to)
+    ? db.clients.filter(c => {
+        const added = clientAddedDate(c);
+        return added && (!from || added >= from) && (!to || added <= to);
+      })
+    : db.clients;
+  const campaigns = (from || to)
+    ? db.campaigns.filter(c => {
+        const at = String(c.at || '').slice(0, 10);
+        return at && (!from || at >= from) && (!to || at <= to);
+      })
+    : db.campaigns;
   const today = new Date();
   today.setHours(23, 59, 59, 999);
 
@@ -2372,7 +2423,12 @@ app.get('/api/dashboard', (req, res) => {
     calls[k] = cs.filter(c => CALLS.includes(c.callStatus) ? c.callStatus === k : k === 'not_called').length;
   });
   const communication = {};
-  COMMUNICATION.forEach(k => { communication[k] = cs.filter(c => (c.communicationStatus || 'not_contacted') === k).length; });
+  COMMUNICATION_BUCKETS.forEach(k => { communication[k] = cs.filter(c => communicationStatusOf(c) === k).length; });
+  const communicationSummary = {
+    interested: cs.filter(isCommunicationInterested).length,
+    notInterested: cs.filter(isCommunicationNotInterested).length,
+    connectLater: communication.connect_later
+  };
 
   const stages = {};
   STAGES.forEach(k => {
@@ -2381,6 +2437,8 @@ app.get('/api/dashboard', (req, res) => {
 
   res.json({
     total: cs.length,
+    from,
+    to,
     emailShared: cs.filter(c => c.emailShared === true).length,
     credentialsShared: cs.filter(c => c.credentialsShared === true).length,
     emailSharedClients: cs.filter(c => c.emailShared === true).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6),
@@ -2388,6 +2446,7 @@ app.get('/api/dashboard', (req, res) => {
     stages,
     calls,
     communication,
+    communicationSummary,
     overdue: due.filter(c => new Date(c.followUp) < startToday).length,
     dueToday: due.filter(c => new Date(c.followUp) >= startToday).length,
     reminders: due.slice(0, 8),
@@ -2407,7 +2466,7 @@ app.get('/api/dashboard', (req, res) => {
       .filter(c => c.stage === 'rejected')
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, 6),
-    campaigns: db.campaigns.slice(-4).reverse()
+    campaigns: campaigns.slice(-4).reverse()
   });
 });
 
@@ -3915,7 +3974,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
 }));
 
 // ---------- CRM tools and configurable AI features ----------
-const ctx = { load, save, uid, now, log, STAGES, CALLS };
+const ctx = { load, save, uid, now, log, STAGES, CALLS, COMMUNICATION: COMMUNICATION_BUCKETS };
 
 require('./lib/tools').mount(app, ctx);
 const ai = require('./lib/ai');

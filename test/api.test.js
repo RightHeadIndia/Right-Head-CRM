@@ -816,10 +816,23 @@ test('email and credentials sharing flags are separate from phone call outcomes'
 });
 
 test('dashboard and report stage and call counts cover all client records', async () => {
+  const invalidClient = await call('POST', '/api/clients', { name: 'Invalid Number Lead', callStatus: 'invalid' });
+  assert.equal(invalidClient.status, 200);
+  assert.equal(invalidClient.json.callStatus, 'invalid');
+  const unreachableClient = await call('POST', '/api/clients', { name: 'Unreachable Lead', callStatus: 'not_reachable' });
+  assert.equal(unreachableClient.status, 200);
+  assert.equal(unreachableClient.json.callStatus, 'not_reachable');
+
   const dashboard = await call('GET', '/api/dashboard');
   assert.equal(dashboard.status, 200);
   assert.equal(Object.values(dashboard.json.stages).reduce((sum, count) => sum + count, 0), dashboard.json.total);
   assert.equal(Object.values(dashboard.json.calls).reduce((sum, count) => sum + count, 0), dashboard.json.total);
+  assert.equal(Object.values(dashboard.json.communication).reduce((sum, count) => sum + count, 0), dashboard.json.total);
+  assert.equal(typeof dashboard.json.communicationSummary?.interested, 'number');
+  assert.equal(typeof dashboard.json.communicationSummary?.notInterested, 'number');
+  assert.equal(typeof dashboard.json.communicationSummary?.connectLater, 'number');
+  assert.ok(dashboard.json.calls.invalid >= 1);
+  assert.ok(dashboard.json.calls.not_reachable >= 1);
   const clients = (await call('GET', '/api/clients')).json;
   assert.equal(dashboard.json.emailShared, clients.filter(client => client.emailShared).length);
   assert.equal(dashboard.json.credentialsShared, clients.filter(client => client.credentialsShared).length);
@@ -828,6 +841,9 @@ test('dashboard and report stage and call counts cover all client records', asyn
   assert.equal(report.status, 200);
   assert.equal(Object.values(report.json.clients.stages).reduce((sum, count) => sum + count, 0), report.json.clients.total);
   assert.equal(Object.values(report.json.clients.calls).reduce((sum, count) => sum + count, 0), report.json.clients.total);
+  assert.equal(Object.values(report.json.clients.communication).reduce((sum, count) => sum + count, 0), report.json.clients.total);
+  assert.ok(report.json.clients.calls.invalid >= 1);
+  assert.ok(report.json.clients.calls.not_reachable >= 1);
 });
 
 test('import is forgiving, skips duplicates and says why', async () => {
@@ -1329,6 +1345,17 @@ test('communication opt-out blocks email and callback outcomes create a reminder
   const markedContacted = await call('PUT', '/api/clients/' + c.json.id, { communicationStatus: 'contacted' });
   assert.equal(markedContacted.json.communicationStatus, 'contacted');
   assert.equal((await call('GET', '/api/clients')).json.find(x => x.id === c.json.id).communicationStatus, 'contacted', 'communication status persists across list reloads');
+  for (const outcome of ['interested', 'connect_later', 'own_software_team', 'currently_not_looking', 'cut_the_call']) {
+    const savedOutcome = await call('PUT', '/api/clients/' + c.json.id, { communicationStatus: outcome });
+    assert.equal(savedOutcome.status, 200);
+    assert.equal(savedOutcome.json.communicationStatus, outcome);
+  }
+  const dashAfterOutcome = await call('GET', '/api/dashboard');
+  assert.ok(dashAfterOutcome.json.communication.cut_the_call >= 1);
+  assert.equal(Object.keys(dashAfterOutcome.json.communication).length, 7);
+  const filteredDash = await call('GET', '/api/dashboard?from=2099-01-01&to=2099-01-01');
+  assert.equal(filteredDash.status, 200);
+  assert.equal(filteredDash.json.total, 0);
   const callback = await call('PUT', '/api/clients/' + c.json.id, { callStatus: 'callback' });
   assert.equal(callback.json.callStatus, 'callback');
   assert.ok(callback.json.followUp, 'callback sets a reminder date');
@@ -1338,6 +1365,10 @@ test('communication opt-out blocks email and callback outcomes create a reminder
   assert.equal(reply.json.optedOut, true);
   assert.equal(reply.json.communicationStatus, 'opted_out');
   assert.equal((await call('POST', '/api/mail/send-one', { clientId: c.json.id })).status, 409);
+  const restored = await call('PUT', '/api/clients/' + c.json.id, { communicationStatus: 'contacted' });
+  assert.equal(restored.status, 200);
+  assert.equal(restored.json.optedOut, false);
+  assert.equal(restored.json.communicationStatus, 'contacted');
 });
 
 test('due follow-up audience can create a sequence with distinct email content at each step', async () => {

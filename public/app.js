@@ -39,11 +39,54 @@ async function logout() { await api('/auth/logout', 'POST', {}); location.replac
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const STAGES = { new: 'New', contacted: 'Contacted', replied: 'Replied (Blue)', onboarded: 'Onboarded (Green)', rejected: 'Said No (Red)' };
 const CALLS = { not_called: 'Not called', connected: 'Connected', no_answer: 'No answer', busy: 'Busy', callback: 'Call back', invalid: 'Invalid', not_reachable: 'Not reachable' };
-const COMMUNICATION = { not_contacted: 'Not contacted', contacted: 'Contacted', replied: 'Replied', not_interested: 'Not interested in communication', opted_out: 'Opted out' };
-const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v5';
-const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 130, 135, 150, 170, 190, 155, 155, 240, 190];
-const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 100, 82, 100, 95, 120, 110, 110, 140, 90];
-const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 230, 260, 260, 230, 300, 300, 250, 600, 220];
+const COMMUNICATION = {
+  not_contacted: 'Not contacted',
+  interested: 'Interested',
+  not_interested: 'Not interested',
+  connect_later: 'Connect later',
+  own_software_team: 'Their own software and team',
+  currently_not_looking: 'Currently not looking',
+  cut_the_call: 'Cut the call'
+};
+const clientCallStatus = c => Object.hasOwn(CALLS, c?.callStatus) ? c.callStatus : 'not_called';
+const clientCommunicationStatus = c => {
+  if (c?.optedOut || c?.communicationStatus === 'opted_out' || c?.communicationStatus === 'not_interested') return 'not_interested';
+  if (c?.communicationStatus === 'replied') return 'interested';
+  return Object.hasOwn(COMMUNICATION, c?.communicationStatus) ? c.communicationStatus : 'not_contacted';
+};
+const communicationSelectOptions = (selected = 'not_contacted', { includeBlank = '' } = {}) => {
+  const blank = includeBlank ? `<option value="">${esc(includeBlank)}</option>` : '';
+  return blank + Object.keys(COMMUNICATION).map(k => `<option value="${k}" ${selected === k ? 'selected' : ''}>${COMMUNICATION[k]}</option>`).join('');
+};
+const isClientNotInterested = c => clientCommunicationStatus(c) === 'not_interested';
+const isClientInterested = c => !isClientNotInterested(c) && (clientCommunicationStatus(c) === 'interested' || c?.stage === 'replied' || c?.stage === 'onboarded');
+function communicationSummaryCard({ interested = 0, notInterested = 0, connectLater = 0, activeFilter = '', onSelect = 'filterCommunicationSummary' } = {}) {
+  return `<section class="comm-summary-card" aria-label="Communication summary">
+    <div class="comm-summary-head">
+      <div><strong>Communication Summary</strong><small>Interested, Not interested &amp; Connect later</small></div>
+      <div class="comm-summary-highlights">
+        <button type="button" class="comm-highlight interested${activeFilter === 'interested_group' ? ' is-active' : ''}" onclick="${onSelect}('interested_group')"><span>Interested</span><b>${Number(interested || 0)}</b></button>
+        <button type="button" class="comm-highlight not-interested${activeFilter === 'not_interested_group' ? ' is-active' : ''}" onclick="${onSelect}('not_interested_group')"><span>Not interested</span><b>${Number(notInterested || 0)}</b></button>
+        <button type="button" class="comm-highlight connect-later${activeFilter === 'connect_later' ? ' is-active' : ''}" onclick="${onSelect}('connect_later')"><span>Connect later</span><b>${Number(connectLater || 0)}</b></button>
+      </div>
+    </div>
+  </section>`;
+}
+function filterCommunicationSummary(value) {
+  if (page === 'clients') {
+    const select = $('#communicationF');
+    if (select) {
+      select.value = select.value === value ? '' : value;
+      renderList();
+      return;
+    }
+  }
+  openClientsWithFilter({ communication: value, ...(page === 'dashboard' && dashDateRange.from && dashDateRange.from === dashDateRange.to ? { dateAdded: dashDateRange.from } : {}) });
+}
+const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v8';
+const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 130, 135, 220, 170, 190, 155, 155, 240, 190];
+const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 100, 82, 150, 95, 120, 110, 110, 140, 90];
+const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 230, 260, 340, 230, 300, 300, 250, 600, 220];
 function clientTableWidths() {
   try {
     const saved = JSON.parse(localStorage.getItem(CLIENT_TABLE_WIDTH_KEY) || 'null');
@@ -212,7 +255,7 @@ function renderNav() {
     ${PAGES[k].dot ? `<span class="dot" style="background:${PAGES[k].dot}"></span>` : `<span>${PAGES[k].icon}</span>`}
     ${PAGES[k].title}${cnt[k] !== undefined ? `<span class="count">${cnt[k]}</span>` : ''}</a>`;
   $('#nav').innerHTML = `<div class="sep">Overview</div>${item('dashboard')}
-    <div class="sep">Pipeline</div>${item('clients')}${item('calls')}${item('followups')}
+    <div class="sep">Pipeline</div>${item('clients')}${item('followups')}
     <div class="sep">Zones</div>${item('replied')}${item('onboarded')}${item('redzone')}
     <div class="sep">Sales tools</div>${item('tasks')}${item('deals')}${item('reports')}${item('history')}
     <div class="sep">Outreach</div>${item('mail')}${item('templates')}
@@ -318,9 +361,37 @@ document.addEventListener('keydown', event => {
 let listLimit = 200; // rows drawn at once; "Show more" adds 200 (keeps big lists fast)
 const selectedClientIds = new Set();
 let renderedClientIds = [];
+let pendingClientFilters = null;
 function go(p) {
   if (page !== p) selectedClientIds.clear();
   page = p; listLimit = 200; location.hash = p; render();
+}
+let dashDateRange = { preset: 'all', from: '', to: '' };
+function setDashboardPreset(preset) {
+  const today = toDateInput(new Date());
+  if (preset === 'today') dashDateRange = { preset, from: today, to: today };
+  else if (preset === 'week') {
+    const start = new Date();
+    start.setDate(start.getDate() - 6);
+    dashDateRange = { preset, from: toDateInput(start), to: today };
+  } else if (preset === 'month') {
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    dashDateRange = { preset, from: toDateInput(monthStart), to: today };
+  } else {
+    dashDateRange = { preset: 'all', from: '', to: '' };
+  }
+  renderDashboard();
+}
+function applyDashboardCustomDate() {
+  const from = $('#dashFrom')?.value || '';
+  const to = $('#dashTo')?.value || '';
+  dashDateRange = { preset: from || to ? 'custom' : 'all', from, to };
+  renderDashboard();
+}
+function openClientsWithFilter(filters = {}) {
+  pendingClientFilters = { stage: '', communication: '', dateAdded: '', ...filters };
+  go('clients');
 }
 window.addEventListener('hashchange', () => {
   const nextPage = location.hash.slice(1) || 'dashboard';
@@ -348,23 +419,43 @@ const listItems = (arr, extra) => arr.length ? arr.map(c => `<div class="item" o
   <small>${extra(c)}</small></div>`).join('') : '<div class="empty">Nothing here yet.</div>';
 
 async function renderDashboard() {
-  const d = await api('/dashboard');
-  const maxCall = Math.max(1, ...Object.values(d.calls));
-  const maxCommunication = Math.max(1, ...Object.values(d.communication || {}));
+  const params = new URLSearchParams();
+  if (dashDateRange.from) params.set('from', dashDateRange.from);
+  if (dashDateRange.to) params.set('to', dashDateRange.to);
+  const query = params.toString();
+  const d = await api('/dashboard' + (query ? '?' + query : ''));
+  const commCounts = Object.keys(COMMUNICATION).map(k => Number(d.communication?.[k] || 0));
+  const maxCommunication = Math.max(1, ...commCounts);
+  const dateFilterParam = d.from && d.from === d.to ? d.from : '';
+  const rangeLabel = d.from || d.to
+    ? `${d.from ? displayDate(d.from) : 'Start'} - ${d.to ? displayDate(d.to) : 'Today'} · ${d.total} client(s)`
+    : `All dates · ${d.total} client(s)`;
   $('#view').innerHTML = `
+  <div class="dash-date-bar" role="region" aria-label="Dashboard date filter">
+    <div class="dash-date-presets">
+      <button type="button" class="dash-date-pill${dashDateRange.preset === 'all' ? ' is-active' : ''}" onclick="setDashboardPreset('all')">All dates</button>
+      <button type="button" class="dash-date-pill${dashDateRange.preset === 'today' ? ' is-active' : ''}" onclick="setDashboardPreset('today')">Today</button>
+      <button type="button" class="dash-date-pill${dashDateRange.preset === 'week' ? ' is-active' : ''}" onclick="setDashboardPreset('week')">Last 7 days</button>
+      <button type="button" class="dash-date-pill${dashDateRange.preset === 'month' ? ' is-active' : ''}" onclick="setDashboardPreset('month')">This month</button>
+    </div>
+    <div class="dash-date-inputs">
+      <label>From <input id="dashFrom" type="date" value="${esc(dashDateRange.from)}" onchange="applyDashboardCustomDate()"></label>
+      <label>To <input id="dashTo" type="date" value="${esc(dashDateRange.to)}" onchange="applyDashboardCustomDate()"></label>
+      ${(dashDateRange.from || dashDateRange.to) ? '<button type="button" class="btn small" onclick="setDashboardPreset(\'all\')">Clear</button>' : ''}
+    </div>
+    <span class="dash-date-count">${esc(rangeLabel)}</span>
+  </div>
   <div class="grid stats">
-    <div class="stat" onclick="go('clients')"><b>${d.total}</b><span>Total clients</span></div>
+    <div class="stat" onclick="openClientsWithFilter({dateAdded:'${dateFilterParam}'})"><b>${d.total}</b><span>Total clients</span></div>
     <div class="stat amber" onclick="go('followups')"><b>${d.overdue + d.dueToday}</b><span>Follow-ups due (${d.overdue} overdue)</span></div>
     <div class="stat blue" onclick="go('replied')"><b>${d.stages.replied}</b><span>Replies / revert back</span></div>
     <div class="stat green" onclick="go('onboarded')"><b>${d.stages.onboarded}</b><span>Onboarded</span></div>
     <div class="stat red" onclick="go('redzone')"><b>${d.stages.rejected}</b><span>Red zone (said no)</span></div>
   </div>
+  ${communicationSummaryCard({ interested: d.communicationSummary?.interested ?? 0, notInterested: d.communicationSummary?.notInterested ?? 0, connectLater: d.communicationSummary?.connectLater ?? 0 })}
   <div class="grid cols">
-    <div class="panel"><h3>Calling Status <a onclick="go('calls')">view all</a></h3>
-      ${Object.keys(CALLS).map(k => `<div class="bar"><label>${CALLS[k]}</label><div class="track"><div class="fill" style="width:${d.calls[k] / maxCall * 100}%"></div></div><b>${d.calls[k]}</b></div>`).join('')}
-    </div>
-    <div class="panel"><h3>Communication Status</h3>
-      ${Object.keys(COMMUNICATION).map(k => `<div class="bar"><label>${COMMUNICATION[k]}</label><div class="track"><div class="fill" style="width:${(d.communication?.[k] || 0) / maxCommunication * 100}%"></div></div><b>${d.communication?.[k] || 0}</b></div>`).join('')}
+    <div class="panel"><h3>Communication Status <a onclick="openClientsWithFilter({dateAdded:'${dateFilterParam}'})">view all</a></h3>
+      ${Object.keys(COMMUNICATION).map(k => { const count = Number(d.communication?.[k] || 0); return `<div class="bar clickable" onclick="openClientsWithFilter({communication:'${k}'${dateFilterParam ? `,dateAdded:'${dateFilterParam}'` : ''}})"><label>${COMMUNICATION[k]}</label><div class="track"><div class="fill" style="width:${count / maxCommunication * 100}%"></div></div><b>${count}</b></div>`; }).join('')}
     </div>
     <div class="panel amber"><h3>Follow-up Reminders <a onclick="go('followups')">view all</a></h3>
       ${listItems(d.reminders, c => `<span class="${isLate(c.followUp) ? 'late' : ''}">${isLate(c.followUp) ? 'Overdue: ' : 'Today: '}${fmt(c.followUp)}</span> · ${esc(c.phone)}`)}
@@ -395,25 +486,28 @@ function renderList() {
   const cfg = PAGES[page] || PAGES.clients;
   const q = $('#search').value.trim().toLocaleLowerCase();
   let rows = clients.filter(cfg.filter);
-  if (q) rows = rows.filter(c => [c.name, c.company, c.phone, c.email, ...(c.alternateEmails || []), c.location, c.source, c.notes, c.stage, STAGES[c.stage], c.communicationStatus, COMMUNICATION[c.communicationStatus], c.callStatus, CALLS[c.callStatus]]
+  if (q) rows = rows.filter(c => [c.name, c.company, c.phone, c.email, ...(c.alternateEmails || []), c.location, c.source, c.notes, c.stage, STAGES[c.stage], clientCommunicationStatus(c), COMMUNICATION[clientCommunicationStatus(c)]]
     .some(value => String(value || '').toLocaleLowerCase().includes(q)));
   rows.sort(cfg.sort || ((a, b) => String(a.createdAt || a.updatedAt || '').localeCompare(String(b.createdAt || b.updatedAt || '')) || String(a.name).localeCompare(String(b.name))));
   const isClientList = page === 'clients' || page === 'calls';
+  const presetFilters = pendingClientFilters;
+  pendingClientFilters = null;
   const selected = id => $(`#${id}`)?.value || '';
-  const stage = selected('stageF'), communication = selected('communicationF'), call = selected('callF');
+  const stage = presetFilters ? presetFilters.stage : selected('stageF');
+  const communication = presetFilters ? presetFilters.communication : selected('communicationF');
   const emailShared = selected('emailSharedF'), credentialsShared = selected('credentialsSharedF'), followUp = selected('followUpF');
-  const dateAdded = selected('dateAddedF');
+  const dateAdded = presetFilters ? (presetFilters.dateAdded || '') : selected('dateAddedF');
   const stageFilter = isClientList ? `<div class="client-filter-row"><select id="stageF" aria-label="Filter by stage" onchange="renderList()"><option value="">All stages</option>${Object.keys(STAGES).map(k => `<option value="${k}" ${stage === k ? 'selected' : ''}>${STAGES[k]}</option>`).join('')}</select>
-    <select id="communicationF" aria-label="Filter by communication" onchange="renderList()"><option value="">All communication</option>${Object.entries(COMMUNICATION).map(([k, label]) => `<option value="${k}" ${communication === k ? 'selected' : ''}>${label}</option>`).join('')}</select>
-    <select id="callF" aria-label="Filter by call status" onchange="renderList()"><option value="">All call statuses</option>${Object.entries(CALLS).map(([k, label]) => `<option value="${k}" ${call === k ? 'selected' : ''}>${label}</option>`).join('')}</select>
+    <select id="communicationF" aria-label="Filter by communication status" onchange="renderList()"><option value="">All communication</option><option value="interested_group" ${communication === 'interested_group' ? 'selected' : ''}>Interested (All)</option><option value="not_interested_group" ${communication === 'not_interested_group' ? 'selected' : ''}>Not interested</option>${Object.keys(COMMUNICATION).map(k => `<option value="${k}" ${communication === k ? 'selected' : ''}>${COMMUNICATION[k]}</option>`).join('')}</select>
     <select id="emailSharedF" aria-label="Filter by email shared" onchange="renderList()"><option value="">Email shared: any</option><option value="true" ${emailShared === 'true' ? 'selected' : ''}>Email shared: yes</option><option value="false" ${emailShared === 'false' ? 'selected' : ''}>Email shared: no</option></select>
     <select id="credentialsSharedF" aria-label="Filter by credentials shared" onchange="renderList()"><option value="">Credentials: any</option><option value="true" ${credentialsShared === 'true' ? 'selected' : ''}>Credentials: yes</option><option value="false" ${credentialsShared === 'false' ? 'selected' : ''}>Credentials: no</option></select>
     <select id="followUpF" aria-label="Filter by follow-up" onchange="renderList()"><option value="">Follow-up: any</option><option value="set" ${followUp === 'set' ? 'selected' : ''}>Follow-up set</option><option value="none" ${followUp === 'none' ? 'selected' : ''}>No follow-up</option><option value="overdue" ${followUp === 'overdue' ? 'selected' : ''}>Overdue</option><option value="today" ${followUp === 'today' ? 'selected' : ''}>Due today</option></select>
     <label class="client-date-filter">Date Added<input id="dateAddedF" type="date" aria-label="Date added" value="${esc(dateAdded)}" onchange="renderList()"></label>
     <button class="btn small" type="button" onclick="clearClientFilters()">Clear filters</button></div>` : '';
   if (stage) rows = rows.filter(c => (Object.hasOwn(STAGES, c.stage) ? c.stage : 'new') === stage);
-  if (communication) rows = rows.filter(c => (c.communicationStatus || 'not_contacted') === communication);
-  if (call) rows = rows.filter(c => (c.callStatus || 'not_called') === call);
+  if (communication === 'interested_group') rows = rows.filter(isClientInterested);
+  else if (communication === 'not_interested_group') rows = rows.filter(isClientNotInterested);
+  else if (communication) rows = rows.filter(c => clientCommunicationStatus(c) === communication);
   if (emailShared) rows = rows.filter(c => Boolean(c.emailShared) === (emailShared === 'true'));
   if (credentialsShared) rows = rows.filter(c => Boolean(c.credentialsShared) === (credentialsShared === 'true'));
   if (dateAdded) rows = rows.filter(c => clientDateAdded(c) === dateAdded);
@@ -428,13 +522,18 @@ function renderList() {
   rows = rows.slice(0, listLimit);
   renderedClientIds = rows.map(client => client.id);
   const clientHeader = (index, title, content = title) => `<th>${content}<button type="button" class="client-column-resizer" data-resize-client-column="${index}" aria-label="Resize ${title} column" title="Drag to resize · use arrow keys"></button></th>`;
-  $('#view').innerHTML = `<div class="toolbar">${stageFilter}<span style="color:var(--muted)">${total} record(s)</span>${page === 'clients' ? `<button class="btn" onclick="go('settings')">&#128229; Import clients</button>` + exportBtn('clients') : ''}</div>
+  const listCommSummary = page === 'clients' ? communicationSummaryCard({
+    interested: clients.filter(isClientInterested).length,
+    notInterested: clients.filter(isClientNotInterested).length,
+    connectLater: clients.filter(c => clientCommunicationStatus(c) === 'connect_later').length,
+    activeFilter: communication
+  }) : '';
+  $('#view').innerHTML = `${listCommSummary}<div class="toolbar">${stageFilter}<span style="color:var(--muted)">${total} record(s)</span>${page === 'clients' ? `<button class="btn" onclick="go('settings')">&#128229; Import clients</button>` + exportBtn('clients') : ''}</div>
   <div class="bulk-status-toolbar" id="bulkStatusToolbar" hidden>
     <span class="bulk-selected-count" id="bulkSelectedCount"></span>
     <span class="bulk-note">Same values apply to every selected record. Blank fields stay unchanged.</span>
     <label class="bulk-field">Stage<select id="bulkStage"><option value="">Keep current</option>${Object.entries(STAGES).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
-    <label class="bulk-field">Communication<select id="bulkCommunication"><option value="">Keep current</option>${Object.entries(COMMUNICATION).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
-    <label class="bulk-field">Call status<select id="bulkCall"><option value="">Keep current</option>${Object.entries(CALLS).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
+    <label class="bulk-field">Communication status<select id="bulkCommunication">${communicationSelectOptions('', { includeBlank: 'Keep current' })}</select></label>
     <label class="bulk-field">Email shared<select id="bulkEmailShared"><option value="">Keep current</option><option value="true">Yes</option><option value="false">No</option></select></label>
     <label class="bulk-field">Credentials shared<select id="bulkCredentialsShared"><option value="">Keep current</option><option value="true">Yes</option><option value="false">No</option></select></label>
     <label class="bulk-field">Follow-up<input id="bulkFollowUp" type="datetime-local"></label>
@@ -451,14 +550,14 @@ function renderList() {
       <button class="btn" onclick="clearClientSelection()">Clear selection</button>
     </div>
   </div>
-  <div class="table-wrap client-table-wrap"><table class="client-table"><colgroup>${CLIENT_TABLE_DEFAULT_WIDTHS.map((_, index) => `<col data-client-column="${index}">`).join('')}</colgroup><thead><tr>${clientHeader(0, 'Select', '<input id="selectVisibleClients" type="checkbox" aria-label="Select all visible clients" title="Select all visible clients" onchange="toggleVisibleClientSelection(this.checked)">')}${clientHeader(1, 'Client')}${clientHeader(2, 'Contact')}${clientHeader(3, 'Date Added')}${clientHeader(4, 'Stage')}${clientHeader(5, 'Call outcome')}${clientHeader(6, 'Email shared')}${clientHeader(7, 'Credentials shared')}${clientHeader(8, 'Next follow-up')}${clientHeader(9, 'Last Updated')}${clientHeader(10, 'Remarks')}${clientHeader(11, 'Actions')}</tr></thead><tbody>
+  <div class="table-wrap client-table-wrap"><table class="client-table"><colgroup>${CLIENT_TABLE_DEFAULT_WIDTHS.map((_, index) => `<col data-client-column="${index}">`).join('')}</colgroup><thead><tr>${clientHeader(0, 'Select', '<input id="selectVisibleClients" type="checkbox" aria-label="Select all visible clients" title="Select all visible clients" onchange="toggleVisibleClientSelection(this.checked)">')}${clientHeader(1, 'Client')}${clientHeader(2, 'Contact')}${clientHeader(3, 'Date Added')}${clientHeader(4, 'Stage')}${clientHeader(5, 'Communication status')}${clientHeader(6, 'Email shared')}${clientHeader(7, 'Credentials shared')}${clientHeader(8, 'Next follow-up')}${clientHeader(9, 'Last Updated')}${clientHeader(10, 'Remarks')}${clientHeader(11, 'Actions')}</tr></thead><tbody>
   ${rows.map(c => `<tr class="row-${Object.hasOwn(STAGES, c.stage) ? c.stage : 'new'}">
     <td class="client-select-cell"><input class="client-row-select" type="checkbox" value="${esc(c.id)}" aria-label="Select ${esc(c.name)}" ${selectedClientIds.has(c.id) ? 'checked' : ''} onchange="toggleClientSelection('${c.id}',this.checked)"></td>
     <td><b>${esc(c.name)}</b><br><small style="color:var(--muted)">${esc(c.company)}${c.location ? ' · ' + esc(c.location) : ''}</small></td>
     <td>${c.phone ? `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a><br>` : ''}<small>${esc(c.email)}${c.alternateEmails?.length ? ` (+${c.alternateEmails.length} additional)` : ''}</small></td>
     <td>${displayClientDateAdded(c)}</td>
     <td><select class="client-stage-select b-${Object.hasOwn(STAGES, c.stage) ? c.stage : 'new'}" aria-label="Stage for ${esc(c.name)}" onchange="quick('${c.id}',{stage:this.value})">${Object.entries(STAGES).map(([key, label]) => `<option value="${key}" ${(c.stage || 'new') === key ? 'selected' : ''}>${label}</option>`).join('')}</select></td>
-    <td><select onchange="quick('${c.id}',{callStatus:this.value})">${Object.keys(CALLS).map(k => `<option value="${k}" ${(c.callStatus || 'not_called') === k ? 'selected' : ''}>${CALLS[k]}</option>`).join('')}</select></td>
+    <td><select class="client-comm-select" aria-label="Communication status for ${esc(c.name)}" onchange="quick('${c.id}',{communicationStatus:this.value})">${communicationSelectOptions(clientCommunicationStatus(c))}</select></td>
     <td><select aria-label="Email shared with ${esc(c.name)}" onchange="quick('${c.id}',{emailShared:this.value === 'true'})"><option value="false" ${c.emailShared ? '' : 'selected'}>No</option><option value="true" ${c.emailShared ? 'selected' : ''}>Yes</option></select></td>
     <td><select aria-label="Credentials shared with ${esc(c.name)}" onchange="quick('${c.id}',{credentialsShared:this.value === 'true'})"><option value="false" ${c.credentialsShared ? '' : 'selected'}>No</option><option value="true" ${c.credentialsShared ? 'selected' : ''}>Yes</option></select></td>
     <td class="${isLate(c.followUp) ? 'late' : ''}">${displayDate(c.followUp, true)}</td>
@@ -482,7 +581,7 @@ function renderList() {
   else if (scrollBefore) window.scrollTo(0, scrollBefore);
 }
 function clearClientFilters() {
-  ['stageF', 'communicationF', 'callF', 'emailSharedF', 'credentialsSharedF', 'followUpF', 'dateAddedF'].forEach(id => { const input = $(`#${id}`); if (input) input.value = ''; });
+  ['stageF', 'communicationF', 'emailSharedF', 'credentialsSharedF', 'followUpF', 'dateAddedF'].forEach(id => { const input = $(`#${id}`); if (input) input.value = ''; });
   renderList();
 }
 function updateClientSelectionUI() {
@@ -532,7 +631,6 @@ async function applyBulkClientStatus() {
   const ids = [...selectedClientIds];
   const stage = $('#bulkStage')?.value || '';
   const communicationStatus = $('#bulkCommunication')?.value || '';
-  const callStatus = $('#bulkCall')?.value || '';
   const emailShared = $('#bulkEmailShared')?.value || '';
   const credentialsShared = $('#bulkCredentialsShared')?.value || '';
   const followUpInput = $('#bulkFollowUp')?.value || '';
@@ -690,8 +788,7 @@ async function openClient(id) {
     <div><label>Location</label><input id="f_location" value="${esc(c.location || '')}"></div>
     <div><label>Source / Link ${c.source && /^https?:\/\//i.test(c.source) ? `<a href="${esc(c.source)}" target="_blank" rel="noopener" style="font-size:11px;margin-left:6px">&#x2197; Open</a>` : ''}</label><input id="f_source" value="${esc(c.source || '')}"></div>
     <div><label>Stage</label><select id="f_stage">${Object.keys(STAGES).map(k => `<option value="${k}" ${(c.stage || 'new') === k ? 'selected' : ''}>${STAGES[k]}</option>`).join('')}</select></div>
-    <div><label>Call status</label><select id="f_call">${Object.keys(CALLS).map(k => `<option value="${k}" ${(c.callStatus || 'not_called') === k ? 'selected' : ''}>${CALLS[k]}</option>`).join('')}</select></div>
-    <div><label>Communication status</label><select id="f_comm">${Object.keys(COMMUNICATION).map(k => `<option value="${k}" ${(c.communicationStatus || 'not_contacted') === k ? 'selected' : ''}>${COMMUNICATION[k]}</option>`).join('')}</select></div>
+    <div><label>Communication status</label><select id="f_comm">${communicationSelectOptions(clientCommunicationStatus(c))}</select></div>
     <div><label>Email shared</label><select id="f_emailShared"><option value="false" ${c.emailShared ? '' : 'selected'}>No</option><option value="true" ${c.emailShared ? 'selected' : ''}>Yes</option></select></div>
     <div><label>Credentials shared</label><select id="f_credentialsShared"><option value="false" ${c.credentialsShared ? '' : 'selected'}>No</option><option value="true" ${c.credentialsShared ? 'selected' : ''}>Yes</option></select></div>
     <div class="full"><label>Next follow-up (reminder)</label><input type="datetime-local" id="f_follow" value="${toLocalInput(c.followUp)}"></div>
@@ -722,7 +819,7 @@ async function saveClient(id) {
     alternateEmails: $('#f_alternateEmails').value.split(/[\s,;]+/).filter(Boolean),
     location: $('#f_location') ? $('#f_location').value : '', source: $('#f_source') ? $('#f_source').value : '',
     dateAdded: $('#f_dateAdded').value,
-    stage: $('#f_stage').value, callStatus: $('#f_call').value, communicationStatus: $('#f_comm').value, notes: $('#f_notes').value, optedOut: $('#f_optedOut').checked,
+    stage: $('#f_stage').value, communicationStatus: $('#f_comm').value, notes: $('#f_notes').value, optedOut: $('#f_optedOut').checked,
     emailShared: $('#f_emailShared').value === 'true', credentialsShared: $('#f_credentialsShared').value === 'true',
     followUp: $('#f_follow').value ? new Date($('#f_follow').value).toISOString() : '',
     ...(id ? { expectedUpdatedAt: editingClientUpdatedAt } : {})
@@ -1328,8 +1425,7 @@ async function renderSettings() {
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;align-items:center;">
         <span style="font-size:12px;color:var(--muted);">Defaults for columns missing from the file or paste:</span>
         <label>Sales stage <select id="importDefaultStage">${Object.entries(STAGES).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
-        <label>Communication <select id="importDefaultCommunication">${Object.entries(COMMUNICATION).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
-        <label>Call outcome <select id="importDefaultCall">${Object.entries(CALLS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+        <label>Communication status <select id="importDefaultCommunication">${communicationSelectOptions('not_contacted')}</select></label>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px;">
         <div style="background:var(--grey-bg);padding:10px 12px;border-radius:var(--radius-md);border:1px solid var(--line);">
@@ -1403,9 +1499,15 @@ const STAGE_ALIASES = { new_lead: 'new', fresh: 'new', replied: 'replied', reply
 const COMMUNICATION_ALIASES = {
   yes: 'contacted', y: 'contacted', true: 'contacted',
   no: 'not_contacted', n: 'not_contacted', false: 'not_contacted',
+  interested: 'interested',
   not_interested: 'not_interested', not_interested_in_communication: 'not_interested',
   not_interested_to_communicate: 'not_interested', do_not_contact: 'not_interested',
   dont_contact: 'not_interested', no_communication: 'not_interested',
+  connect_later: 'connect_later', call_later: 'connect_later', follow_up_later: 'connect_later',
+  their_own_software_and_team: 'own_software_team', own_software_and_team: 'own_software_team', own_software_team: 'own_software_team', own_software: 'own_software_team',
+  currently_not_looking: 'currently_not_looking', not_looking: 'currently_not_looking',
+  cut_the_call: 'cut_the_call', cut_call: 'cut_the_call',
+  red: 'red', red_zone: 'red',
   opt_out: 'opted_out', optedout: 'opted_out', unsubscribed: 'opted_out',
   no_contact: 'not_contacted', not_contacted_yet: 'not_contacted'
 };
@@ -1529,7 +1631,7 @@ function prepareImportRows(rawRows, defaults = {}) {
     const importedCommunicationStatus = String(r.communicationStatus || '').toLowerCase().replace(/[\s-]+/g, '_');
     const defaultCommunication = Object.hasOwn(COMMUNICATION, defaults.communicationStatus) && defaults.communicationStatus !== 'not_contacted'
       ? defaults.communicationStatus
-      : (validStage === 'contacted' ? 'contacted' : 'not_contacted');
+      : 'not_contacted';
     const validCommunication = Object.hasOwn(COMMUNICATION, importedCommunicationStatus)
       ? importedCommunicationStatus
       : defaultCommunication;
