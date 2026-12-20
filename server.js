@@ -564,7 +564,8 @@ const COMMUNICATION_BUCKETS = [
   'connect_later',
   'own_software_team',
   'currently_not_looking',
-  'cut_the_call'
+  'cut_the_call',
+  'invalid_no'
 ];
 const COMMUNICATION = [
   ...COMMUNICATION_BUCKETS,

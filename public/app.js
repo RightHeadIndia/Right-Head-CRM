@@ -46,7 +46,8 @@ const COMMUNICATION = {
   connect_later: 'Connect later',
   own_software_team: 'Their own software and team',
   currently_not_looking: 'Currently not looking',
-  cut_the_call: 'Cut the call'
+  cut_the_call: 'Cut the call',
+  invalid_no: 'Invalid No'
 };
 const clientCallStatus = c => Object.hasOwn(CALLS, c?.callStatus) ? c.callStatus : 'not_called';
 const clientCommunicationStatus = c => {
@@ -1507,6 +1508,7 @@ const COMMUNICATION_ALIASES = {
   their_own_software_and_team: 'own_software_team', own_software_and_team: 'own_software_team', own_software_team: 'own_software_team', own_software: 'own_software_team',
   currently_not_looking: 'currently_not_looking', not_looking: 'currently_not_looking',
   cut_the_call: 'cut_the_call', cut_call: 'cut_the_call',
+  invalid_no: 'invalid_no', invalid_number: 'invalid_no',
   red: 'red', red_zone: 'red',
   opt_out: 'opted_out', optedout: 'opted_out', unsubscribed: 'opted_out',
   no_contact: 'not_contacted', not_contacted_yet: 'not_contacted'
