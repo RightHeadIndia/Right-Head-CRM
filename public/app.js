@@ -40,14 +40,15 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': 
 const STAGES = { new: 'New', contacted: 'Contacted', replied: 'Replied (Blue)', onboarded: 'Onboarded (Green)', rejected: 'Said No (Red)' };
 const CALLS = { not_called: 'Not called', connected: 'Connected', no_answer: 'No answer', busy: 'Busy', callback: 'Call back', invalid: 'Invalid', not_reachable: 'Not reachable' };
 const COMMUNICATION = {
-  not_contacted: 'Not contacted',
+  not_contacted: 'Not received',
   interested: 'Interested',
   not_interested: 'Not interested',
   connect_later: 'Connect later',
   own_software_team: 'Their own software and team',
   currently_not_looking: 'Currently not looking',
   cut_the_call: 'Cut the call',
-  invalid_no: 'Invalid No'
+  invalid_no: 'Invalid No',
+  not_reachable: 'Not reachable'
 };
 const clientCallStatus = c => Object.hasOwn(CALLS, c?.callStatus) ? c.callStatus : 'not_called';
 const clientCommunicationStatus = c => {

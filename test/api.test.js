@@ -1352,7 +1352,7 @@ test('communication opt-out blocks email and callback outcomes create a reminder
   }
   const dashAfterOutcome = await call('GET', '/api/dashboard');
   assert.ok(dashAfterOutcome.json.communication.cut_the_call >= 1);
-  assert.equal(Object.keys(dashAfterOutcome.json.communication).length, 8);
+  assert.equal(Object.keys(dashAfterOutcome.json.communication).length, 9);
   const filteredDash = await call('GET', '/api/dashboard?from=2099-01-01&to=2099-01-01');
   assert.equal(filteredDash.status, 200);
   assert.equal(filteredDash.json.total, 0);

@@ -565,7 +565,8 @@ const COMMUNICATION_BUCKETS = [
   'own_software_team',
   'currently_not_looking',
   'cut_the_call',
-  'invalid_no'
+  'invalid_no',
+  'not_reachable'
 ];
 const COMMUNICATION = [
   ...COMMUNICATION_BUCKETS,
@@ -1063,12 +1064,52 @@ app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
         if (stage) result.clean.stage = stage;
       }
     }
+    // Remember every interview-round status change in the tracker, even when
+    // the mapped candidate stage does not change (for example shortlisted
+    // from TI, then PI, then back to TI). Events are dated with the round's
+    // own interview date and keep the exact status text.
+    result.clean.trackerRounds = result.clean.interviews.flatMap(interview => {
+      const existing = previous.find(item => item.id === interview.id) || null;
+      const previousStatus = String(existing?.candidateStatus || '').trim();
+      const nextStatus = String(interview.candidateStatus || '').trim();
+      if (!nextStatus || previousStatus === nextStatus) return [];
+      const eventDate = dateOnly(interview.date || existing?.date || candidate.interviewDate);
+      return [{ interview, previousStatus, nextStatus, eventDate: eventDate ? eventDate.slice(0, 10) : '' }];
+    });
   }
-  if (result.clean.stage && result.clean.stage !== candidate.stage) {
-    const eventRecruiter = result.clean.recruiter || candidate.recruiter;
-    const company = result.clean.company || candidate.company;
-    result.clean.statusHistory = [...(candidate.statusHistory || []), { fromStage: candidate.stage, stage: result.clean.stage, at: now(), ...(eventRecruiter ? { recruiter: eventRecruiter } : {}), ...(company ? { company } : {}) }].slice(-100);
+  const trackerRounds = result.clean.trackerRounds || [];
+  const eventExtras = round => ({
+    ...(round.interview?.company || candidate.company ? { company: round.interview?.company || candidate.company } : {}),
+    ...(round.interview?.role || candidate.role ? { role: round.interview?.role || candidate.role } : {}),
+    ...(round.interview?.recruiter || candidate.recruiter ? { recruiter: round.interview?.recruiter || candidate.recruiter } : {})
+  });
+  const roundEvent = (round, stage) => ({
+    fromStage: stageChanged && round === latestStageRound ? candidate.stage : round.previousStatus,
+    stage,
+    at: round.eventDate ? `${round.eventDate}T12:00:00.000Z` : now(),
+    candidateStatus: round.nextStatus,
+    ...eventExtras(round)
+  });
+  const stageChanged = result.clean.stage && result.clean.stage !== candidate.stage;
+  const latestStageRound = stageChanged ? [...trackerRounds].reverse().find(round => finalInterviewStage(round.nextStatus) === result.clean.stage) : null;
+  const history = [...(candidate.statusHistory || [])];
+  if (stageChanged) {
+    if (latestStageRound) history.push(roundEvent(latestStageRound, result.clean.stage));
+    else {
+      const eventRecruiter = result.clean.recruiter || candidate.recruiter;
+      const company = result.clean.company || candidate.company;
+      history.push({ fromStage: candidate.stage, stage: result.clean.stage, at: now(), ...(eventRecruiter ? { recruiter: eventRecruiter } : {}), ...(company ? { company } : {}) });
+    }
   }
+  // Round transitions that do not change the mapped stage (for example
+  // shortlisted from TI, then PI, then back to TI) still get their own dated
+  // tracker events so the tracker keeps the full TI -> PI -> TI trail.
+  for (const round of trackerRounds) {
+    if (stageChanged && round === latestStageRound) continue;
+    history.push(roundEvent(round, round.nextStatus));
+  }
+  if (history.length !== (candidate.statusHistory || []).length) result.clean.statusHistory = history.slice(-100);
+  delete result.clean.trackerRounds;
   Object.assign(candidate, result.clean, { updatedAt: now() });
   save(db);
   await flush(database);
