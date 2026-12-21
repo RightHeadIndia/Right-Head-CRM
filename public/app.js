@@ -44,6 +44,7 @@ const COMMUNICATION = {
   interested: 'Interested',
   not_interested: 'Not interested',
   connect_later: 'Connect later',
+  busy: 'Busy',
   own_software_team: 'Their own software and team',
   currently_not_looking: 'Currently not looking',
   cut_the_call: 'Cut the call',
@@ -642,7 +643,6 @@ async function applyBulkClientStatus() {
   const patch = {};
   if (stage) patch.stage = stage;
   if (communicationStatus) patch.communicationStatus = communicationStatus;
-  if (callStatus) patch.callStatus = callStatus;
   if (emailShared) patch.emailShared = emailShared === 'true';
   if (credentialsShared) patch.credentialsShared = credentialsShared === 'true';
   if (followUpInput) patch.followUp = new Date(followUpInput).toISOString();

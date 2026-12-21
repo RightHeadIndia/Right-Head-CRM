@@ -133,7 +133,7 @@ app.use((req, res, next) => {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
-    'Content-Security-Policy': "default-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    'Content-Security-Policy': "default-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
   });
   next();
 });
@@ -562,6 +562,7 @@ const COMMUNICATION_BUCKETS = [
   'interested',
   'not_interested',
   'connect_later',
+  'busy',
   'own_software_team',
   'currently_not_looking',
   'cut_the_call',
