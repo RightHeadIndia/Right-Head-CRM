@@ -143,7 +143,7 @@
       <p id="trackerDataQuality" class="mis-data-quality" role="status"></p>
       <div id="trackerMetrics" class="mis-metrics tracker-metrics" aria-label="Recruitment tracker summary"></div>
       <div id="trackerMetricDetails" class="tracker-metric-details" hidden></div>
-      <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>CV Shortlisted</th><th>Interview Shortlisted</th><th>Interviews Conducted</th><th>Selected / Offered</th><th>CV Rejected</th><th>Interview Rejected</th></tr></thead><tbody id="trackerRows"></tbody><tfoot id="trackerTotals"></tfoot></table><div id="trackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
+      <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>CV Shortlisted</th><th>Interview Shortlisted</th><th>Interviews Conducted</th><th>Selected / Offered</th><th>CV Not shortlisted</th><th>Interview Not shortlisted</th></tr></thead><tbody id="trackerRows"></tbody><tfoot id="trackerTotals"></tfoot></table><div id="trackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
       <details id="weeklyBreakdown" class="tracker-breakdown">
         <summary>Daily Breakdown</summary>
         <div class="tracker-date-picker"><label>Week starting Monday<input id="recruiterWeekStart" type="date"></label></div>
@@ -183,7 +183,7 @@
       <div id="misTrackerDataQuality" class="mis-data-quality" role="status"></div>
       <div id="misTrackerMetrics" class="mis-metrics tracker-metrics" aria-label="Recruitment tracker summary"></div>
       <div id="misTrackerMetricDetails" class="tracker-metric-details" hidden></div>
-      <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>CV Shortlisted</th><th>Interview Shortlisted</th><th>Interviews Conducted</th><th>Selected / Offered</th><th>CV Rejected</th><th>Interview Rejected</th></tr></thead><tbody id="misTrackerRows"></tbody><tfoot id="misTrackerTotals"></tfoot></table><div id="misTrackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
+      <div class="table-wrap tracker-summary-wrap"><table class="mis-table tracker-summary-table"><thead><tr><th>Recruiter</th><th>CV Shared</th><th>CV Shortlisted</th><th>Interview Shortlisted</th><th>Interviews Conducted</th><th>Selected / Offered</th><th>CV Not shortlisted</th><th>Interview Not shortlisted</th></tr></thead><tbody id="misTrackerRows"></tbody><tfoot id="misTrackerTotals"></tfoot></table><div id="misTrackerEmpty" class="empty-state compact" hidden><strong>No recruitment activity matches these filters</strong><p>Change the date, recruiter, or company filter.</p></div></div>
 
       <h3>Recruiter Analytics</h3>
       <div id="recruiterAnalyticsMetrics" class="recruiter-analytics-metrics" aria-label="Recruiter summary metrics"></div>
@@ -264,14 +264,14 @@
       <label>Interview completed on<input name="interviewCompletedAt" type="date"></label>
       <label>Interview mode<input name="interviewMode" maxlength="100" placeholder="e.g. Video, Phone, In person"></label>
       <label>Interview time<input name="interviewTime" type="time"></label>
-      <label>Candidate status<select name="interviewStatus"><option value="">Not set</option><option>Shortlisted</option><option>Shortlisted for TI</option><option>Interviewed</option><option>Awaiting Feedback</option><option>Rescheduled</option><option>Selected</option><option>Hold</option><option>Rejected</option></select></label>
+      <label>Candidate status<select name="interviewStatus"><option value="" disabled>Select status</option><option>Shortlisted</option><option>Shortlisted for TI</option><option>Shortlisted for PI</option><option>Interviewed</option><option>Awaiting Feedback</option><option>Rescheduled</option><option>Selected</option><option>On Hold</option><option>Not shortlisted</option><option>Candidate Withdrawn</option><option>Withdrawn by Client</option><option>Joined</option></select></label>
       <label>Client status<input name="clientStatus" maxlength="200" placeholder="e.g. Feedback pending"></label>
       <label class="full">Contact details<input name="contactDetails" maxlength="500" placeholder="Email, phone, or other contact details"></label>
       <label>Shared date<input name="sharedDate" type="date"></label>
       <label>Shortlisted date<input name="shortlistedDate" type="date"></label>
       <label>Selected date<input name="selectedDate" type="date"></label>
       <label>Offer date<input name="offeredDate" type="date"></label>
-      <label>Rejected date<input name="rejectedDate" type="date"></label>
+      <label>Not shortlisted date<input name="rejectedDate" type="date"></label>
       <label>Final call<input name="finalCall" maxlength="100" placeholder="e.g. Selected"></label>
       <label>Joining date<input name="doj" type="date"></label>
       <label class="full">Interview feedback<textarea name="feedback" rows="3" maxlength="6000"></textarea></label>
@@ -304,7 +304,7 @@
       <label>Selected date<input name="selectedAt" type="date"></label>
       <label>Offered date<input name="offeredAt" type="date"></label>
       <label>Actual joining date<input name="joinedAt" type="date"></label>
-      <label>Rejected date<input name="rejectedAt" type="date"></label>
+      <label>Not shortlisted date<input name="rejectedAt" type="date"></label>
       <label class="full">Remarks<textarea name="remarks" rows="2" maxlength="3000"></textarea></label>
     </div>
     <div id="cvShareFormError" class="form-error" role="alert"></div>

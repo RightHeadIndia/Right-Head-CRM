@@ -1,7 +1,7 @@
-const STAGES = ['Screening', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'];
+const STAGES = ['Screening', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'];
 const SHORTLISTED_CANDIDATE_STAGES = new Set(['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Selected']);
 const isShortlistedCandidateStage = stage => SHORTLISTED_CANDIDATE_STAGES.has(stage);
-const stageLabel = stage => stage === 'Offer' ? 'Offered' : stage === 'Shortlisted' ? 'Interview shortlisted' : stage;
+const stageLabel = stage => stage === 'Offer' ? 'Offered' : stage === 'Shortlisted' ? 'Interview shortlisted' : stage === 'Rejected' ? 'Not shortlisted' : stage;
 const $ = selector => document.querySelector(selector);
 const SIDEBAR_VISIBILITY_KEY = 'righthead-sidebar-hidden';
 function initSidebarToggle() {
@@ -81,6 +81,7 @@ let trackerReport = null;
 let trackerRefreshSequence = 0;
 let trackerPeriod = 'weekly';
 let activeTrackerMetric = '';
+const activeSectionMetrics = {};
 const TALENT_VIEW_STATE_KEY = 'right-head-talent-view-state';
 const TALENT_SCROLL_STATE_KEY = 'right-head-talent-scroll-y';
 const TRACKER_TABS = ['pipeline', 'cvshares', 'interviews', 'offers', 'weekly', 'recruiters', 'importhistory'];
@@ -95,7 +96,7 @@ const HIRING_ANALYTICS_SECTIONS = {
 };
 const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'];
 const CV_SHARE_STAGE_REPORT_OPTIONS = ['Not set', ...CV_SHARE_STAGE_OPTIONS];
-const cvShareStage = share => CV_SHARE_STAGE_OPTIONS.includes(String(share.cvStage || '').trim()) ? String(share.cvStage).trim() : 'Not set';
+const cvShareStage = share => String(share.cvStage || '').trim().toLocaleLowerCase() === 'rejected' ? 'Not shortlisted' : CV_SHARE_STAGE_OPTIONS.includes(String(share.cvStage || '').trim()) ? String(share.cvStage).trim() : 'Not set';
 function readTalentViewState() {
   try { return JSON.parse(localStorage.getItem(TALENT_VIEW_STATE_KEY) || '{}'); }
   catch { return {}; }
@@ -225,7 +226,8 @@ function addGlobalRecruitmentFilters(params) {
 function renderSectionMetrics(selector, metrics) {
   const root = $(selector);
   if (!root) return;
-  root.innerHTML = metrics.map(([label, value]) => `<article class="mis-metric">${metricIconMarkup(label)}<span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong></article>`).join('');
+  const targetTab = ({ '#candidateSectionMetrics': 'pipeline', '#cvShareSectionMetrics': 'cvshares', '#interviewSectionMetrics': 'interviews', '#shortlistedSectionMetrics': 'offers', '#importHistoryMetrics': 'importhistory' })[selector];
+  root.innerHTML = metrics.map(([label, value]) => `<button type="button" class="mis-metric section-summary-card${activeSectionMetrics[selector] === label ? ' is-active' : ''}" data-summary-tab="${targetTab || ''}" data-summary-key="${escapeHTML(label)}" aria-pressed="${activeSectionMetrics[selector] === label}" aria-label="Show ${escapeHTML(label)} records">${metricIconMarkup(label)}<span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong><small>${activeSectionMetrics[selector] === label ? 'Showing records · click to clear' : 'View records →'}</small></button>`).join('');
   renderHiringAnalytics();
 }
 function renderHiringAnalytics() {
@@ -485,7 +487,7 @@ function populateYearFilters() {
 }
 function sortedCandidateInterviews(item) {
   // Order interviews chronologically so the "last" interview is by interview date.
-  return (item.interviews || [])
+  return candidateInterviewEntries(item)
     .map((interview, index) => ({ interview, index }))
     .sort((a, b) => String(normalizedDateKey(a.interview.date) || '9999-99-99').localeCompare(String(normalizedDateKey(b.interview.date) || '9999-99-99')) || a.index - b.index)
     .map(entry => entry.interview);
@@ -505,23 +507,22 @@ function candidateFinalStageFromLastInterview(item) {
 function candidateDetailsMarkup(item) {
   const interviewsSorted = sortedCandidateInterviews(item);
   const finalStage = candidateFinalStageFromLastInterview(item);
-  const fields = [
-    ['Candidate ID', item.referenceCode], ['Email', item.email], ['Phone', item.phone], ['Contact details', item.contactDetails], ['Month', item.month],
-    ['Interview date', item.interviewDate], ['Interview completion', item.interviewCompletionStatus], ['Interview completed on', item.interviewCompletedAt], ['Interview mode', item.interviewMode], ['Interview time', item.interviewTime],
-    ['Candidate status', item.interviewStatus], ['Client status', item.clientStatus], ['Shared date', item.sharedDate],
-    ['Shortlisted date', item.shortlistedDate], ['Selected date', item.selectedDate], ['Offer date', item.offeredDate], ['Rejected date', item.rejectedDate],
-    ['Final call', item.finalCall], ['Joining date', item.doj], ['Source', item.source], ['Feedback', item.feedback],
-    ['Remarks', item.remarks], ['Notes', item.notes], ['Added', item.createdAt]
-  ].filter(([, value]) => value);
-  const interviews = interviewsSorted.map((interview, index) => {
-    const perInterviewStage = trackerOutcomeStage(item, interview);
-    const parts = [interview.date, interview.completedAt, interview.company, interview.role, interview.recruiter, interview.mode, interview.time, interview.completionStatus, interview.candidateStatus, interview.clientStatus];
-    if (perInterviewStage) parts.push(`Stage: ${stageLabel(perInterviewStage)}`);
-    return `<li><strong>Interview ${index + 1}</strong>${interview.date ? ` (${escapeHTML(interview.date)})` : ''}: ${escapeHTML(parts.filter(Boolean).join(' · '))}</li>`;
-  }).join('');
-  const history = (item.statusHistory || []).map(event => `<li>${escapeHTML([event.at || event.date, event.fromStage ? `${stageLabel(event.fromStage)} → ${stageLabel(event.stage)}` : stageLabel(event.stage), event.recruiter, event.notes].filter(Boolean).join(' · '))}</li>`).join('');
-  const finalLine = finalStage ? `<div><strong>Final status (from last interview)</strong><span>${escapeHTML(candidateFinalStatusLabel(finalStage))}</span></div>` : '<div><strong>Final status (from last interview)</strong><span>In Progress</span></div>';
-  return `<div class="all-candidate-details">${finalLine}${fields.map(([label, value]) => `<div><strong>${escapeHTML(label)}</strong><span>${escapeHTML(value)}</span></div>`).join('')}${interviews ? `<section><strong>Interview history (oldest → latest)</strong><ul>${interviews}</ul></section>` : ''}${history ? `<section><strong>Status history</strong><ul>${history}</ul></section>` : ''}</div>`;
+  const dateValue = value => value ? formatInterviewDate(value) : '—';
+  const field = (label, value, isDate = false) => `<div class="candidate-detail-field"><strong>${escapeHTML(label)}</strong><span>${escapeHTML(isDate ? dateValue(value) : (value || '—'))}</span></div>`;
+  const identity = [
+    ['Candidate ID', item.referenceCode], ['Name', item.name], ['Email', item.email], ['Phone', item.phone],
+    ['Contact details', item.contactDetails], ['Position', item.role], ['Company', item.company], ['Recruiter', item.recruiter], ['Source', item.source]
+  ];
+  const outcomeDate = interviewsSorted.at(-1)?.date || item.interviewDate;
+  const interviews = interviewsSorted.map((interview, index) => `<article class="candidate-interview-detail"><header><strong>Interview ${index + 1}</strong><span>${escapeHTML(dateValue(interview.date))}${interview.time ? ` · ${escapeHTML(formatInterviewTime(interview.time))}` : ''}</span></header><div class="candidate-detail-grid">${[
+    ['Company', interview.company || item.company], ['Position', interview.role || item.role], ['Recruiter', interview.recruiter || item.recruiter], ['Mode', interview.mode || item.interviewMode],
+    ['Completion', interview.completionStatus || interview.interviewCompletionStatus || item.interviewCompletionStatus], ['Completed on', interview.completedAt, true],
+    ['Candidate status', interview.candidateStatus || item.interviewStatus], ['Client status', interview.clientStatus || item.clientStatus],
+    ['Final outcome', candidateFinalStatusLabel(trackerOutcomeStage(item, interview))], ['Contact', interview.contactDetails || item.contactDetails], ['Remarks', interview.remarks || item.remarks || item.feedback]
+  ].map(([label, value, isDate]) => field(label, value, isDate)).join('')}</div></article>`).join('');
+  const history = (item.statusHistory || []).map(event => `<li><time>${escapeHTML(dateValue(event.at || event.date))}</time><span>${escapeHTML(event.fromStage ? `${stageLabel(event.fromStage)} → ${stageLabel(event.stage)}` : stageLabel(event.stage))}</span>${event.recruiter ? `<span>${escapeHTML(event.recruiter)}</span>` : ''}${event.notes ? `<p>${escapeHTML(event.notes)}</p>` : ''}</li>`).join('');
+  const milestones = [['Shared', item.sharedDate], ['Shortlisted', item.shortlistedDate], ['Selected', item.selectedDate], ['Offer', item.offeredDate], ['Not shortlisted', item.rejectedDate], ['Joining', item.doj]];
+  return `<div class="all-candidate-details"><section class="candidate-detail-section"><header><div><span class="eyebrow">CANDIDATE PROFILE</span><h3>${escapeHTML(item.name || 'Candidate')}</h3></div><span class="candidate-final-status">${escapeHTML(candidateFinalStatusLabel(finalStage))}</span></header><div class="candidate-detail-grid">${identity.map(([label, value]) => field(label, value)).join('')}${field('Added', item.createdAt, true)}${field('Month', item.month)}</div></section><section class="candidate-detail-section"><h4>Latest outcome</h4><div class="candidate-detail-grid">${field('Final status', candidateFinalStatusLabel(finalStage))}${field('Last interview date', outcomeDate, true)}${field('Final call', item.finalCall)}${field('Joining date', item.doj, true)}${field('Current stage', stageLabel(item.stage))}</div></section><section class="candidate-detail-section"><h4>Key dates</h4><div class="candidate-detail-grid">${milestones.map(([label, value]) => field(label, value, true)).join('')}</div></section><section class="candidate-detail-section"><h4>Interview history <span>${interviewsSorted.length}</span></h4>${interviews || '<p class="candidate-detail-empty">No interview history recorded.</p>'}</section><section class="candidate-detail-section"><h4>Feedback and notes</h4><div class="candidate-detail-grid">${field('Interview feedback', item.feedback)}${field('Remarks', item.remarks)}${field('Notes', item.notes)}</div></section>${history ? `<section class="candidate-detail-section"><h4>Status history</h4><ol class="candidate-status-history">${history}</ol></section>` : ''}</div>`;
 }
 function recruiterReferenceMarkup(name) {
   const cleanName = String(name || '').trim();
@@ -535,15 +536,22 @@ function candidateReferenceMarkup(candidate) {
 function render() {
   const query = $('#search').value.trim().toLowerCase();
   const stage = $('#stageFilter').value;
-  const visible = candidates.filter(item => [item.referenceCode, item.name, item.role, item.email, item.phone, item.source, item.company, item.recruiter, item.contactDetails, item.notes, item.feedback, item.remarks].some(value => String(value || '').toLowerCase().includes(query)) && (!stage || item.stage === stage || (stage === 'Shortlisted' && isShortlistedCandidateStage(item.stage))) && candidateMatchesDateFilter(item) && candidateMatchesRecruiter(item))
+  const uniqueCandidates = [...new Map(candidates.map(item => [item.id, item])).values()];
+  const displayStage = item => candidateFinalStageFromLastInterview(item) || item.stage;
+  let visible = uniqueCandidates.filter(item => [item.referenceCode, item.name, item.role, item.email, item.phone, item.source, item.company, item.recruiter, item.contactDetails, item.notes, item.feedback, item.remarks].some(value => String(value || '').toLowerCase().includes(query)) && (!stage || stageLabel(displayStage(item)) === stage || (stage === 'Shortlisted' && isShortlistedCandidateStage(displayStage(item)))) && candidateMatchesDateFilter(item) && candidateMatchesRecruiter(item))
     .sort((a, b) => compareDates(candidateDate(a), candidateDate(b)));
   const interviewCandidates = visible.filter(item => candidateInterviewEntries(item).length > 0);
   renderSectionMetrics('#candidateSectionMetrics', [
     ['Candidates', interviewCandidates.length],
-    ['Shortlisted', visible.filter(item => isShortlistedCandidateStage(item.stage)).length],
-    ['In interview', visible.filter(item => item.stage === 'Interview').length],
-    ['Joined', visible.filter(item => item.stage === 'Joined').length]
+    ['Shortlisted', visible.filter(item => isShortlistedCandidateStage(displayStage(item))).length],
+    ['In interview', visible.filter(item => displayStage(item) === 'Interview').length],
+    ['Joined', visible.filter(item => displayStage(item) === 'Joined').length]
   ]);
+  const candidateMetric = activeSectionMetrics['#candidateSectionMetrics'];
+  if (candidateMetric === 'Candidates') visible = visible.filter(item => candidateInterviewEntries(item).length > 0);
+  else if (candidateMetric === 'Shortlisted') visible = visible.filter(item => isShortlistedCandidateStage(displayStage(item)));
+  else if (candidateMetric === 'In interview') visible = visible.filter(item => displayStage(item) === 'Interview');
+  else if (candidateMetric === 'Joined') visible = visible.filter(item => displayStage(item) === 'Joined');
   $('#candidateRows').innerHTML = visible.map(item => `<tr data-id="${escapeHTML(item.id)}">
     <td><input type="checkbox" data-candidate-select="${escapeHTML(item.id)}" aria-label="Select ${escapeHTML(item.name)}"></td>
     <td>${item.referenceCode ? `<span class="ta-reference-code">${escapeHTML(item.referenceCode)}</span><span class="reference-code-separator"> · </span>` : ''}<span class="candidate-name">${escapeHTML(item.name)}</span>${item.email ? `<span class="candidate-email">${escapeHTML(item.email)}</span>` : ''}</td>
@@ -551,11 +559,11 @@ function render() {
     <td>${escapeHTML(item.company || '”?')}</td>
     <td>${recruiterReferenceMarkup(item.recruiter)}</td>
     <td>${escapeHTML(item.source || '”?')}</td>
-    <td><label class="sr-only" for="stage-${escapeHTML(item.id)}">Stage for ${escapeHTML(item.name)}</label><select class="stage-select stage-${escapeHTML(item.stage)}" id="stage-${escapeHTML(item.id)}" data-action="stage">${STAGES.map(option => `<option value="${option}" ${item.stage === option ? 'selected' : ''}>${stageLabel(option)}</option>`).join('')}</select></td>
+    <td><label class="sr-only" for="stage-${escapeHTML(item.id)}">Stage for ${escapeHTML(item.name)}</label><select class="stage-select stage-${escapeHTML(stageLabel(displayStage(item)))}" id="stage-${escapeHTML(item.id)}" data-action="stage">${STAGES.map(option => `<option value="${option}" ${stageLabel(displayStage(item)) === option ? 'selected' : ''}>${stageLabel(option)}</option>`).join('')}</select></td>
     <td>${displayDate(item.createdAt)}</td>
     <td><div class="row-actions"><button class="action-button" type="button" data-action="details" aria-expanded="false">Details</button><button class="action-button" type="button" data-action="edit">Edit</button><button class="action-button delete" type="button" data-action="delete">Delete</button></div></td>
   </tr><tr class="candidate-details-row" data-details-for="${escapeHTML(item.id)}" hidden><td colspan="9">${candidateDetailsMarkup(item)}</td></tr>`).join('');
-  const isEmpty = candidates.length === 0;
+  const isEmpty = uniqueCandidates.length === 0;
   $('#emptyState').hidden = !isEmpty;
   $('#noResults').hidden = isEmpty || visible.length > 0;
   $('#candidateRows').closest('table').hidden = isEmpty || visible.length === 0;
@@ -658,7 +666,7 @@ function openDialog(candidate) {
       };
       for (const field of ['name', 'role', 'stage', 'email', 'phone', 'source', 'notes', 'company', 'recruiter', 'month', 'interviewDate', 'interviewCompletedAt', 'interviewCompletionStatus', 'interviewMode', 'interviewTime', 'interviewStatus', 'clientStatus', 'contactDetails', 'sharedDate', 'shortlistedDate', 'selectedDate', 'offeredDate', 'rejectedDate', 'finalCall', 'doj', 'feedback', 'remarks']) {
       const value = candidate[field] || interviewValues[field] || (field === 'stage' ? 'Screening' : '');
-      form.elements[field].value = field === 'interviewTime' ? formatInterviewTime(value) : value;
+      form.elements[field].value = field === 'interviewTime' ? formatInterviewTime(value) : field === 'stage' || field === 'interviewStatus' ? stageLabel(value) : value;
     }
     const interviewStatus = form.elements.interviewStatus;
     if (interviewStatus.value === '' && interviewValues.interviewStatus) {
@@ -1046,9 +1054,12 @@ $('#logout').addEventListener('click', async () => {
 });
 
 const trackerSearch = name => document.querySelector(`[data-search="${name}"]`)?.value.trim().toLowerCase() || '';
-const candidateMatch = (candidate, query) => [candidate.referenceCode, candidate.name, candidate.company, candidate.role, candidate.recruiter, stageLabel(candidate.stage), candidate.feedback, candidate.remarks].some(value => String(value || '').toLowerCase().includes(query));
+const candidateMatch = (candidate, query) => {
+  const recruiter = recruiterDirectory.find(item => item.name.toLocaleLowerCase() === String(candidate.recruiter || '').toLocaleLowerCase());
+  return [candidate.referenceCode, candidate.name, candidate.company, candidate.role, candidate.recruiter, recruiter?.referenceCode, stageLabel(candidate.stage), candidate.feedback, candidate.remarks].some(value => String(value || '').toLowerCase().includes(query));
+};
 const td = value => `<td>${escapeHTML(value || '?')}</td>`;
-const stageSelect = candidate => `<select class="stage-select" data-candidate-stage="${escapeHTML(candidate.id)}" aria-label="Status for ${escapeHTML(candidate.name)}">${STAGES.map(stage => `<option value="${stage}" ${candidate.stage === stage ? 'selected' : ''}>${stageLabel(stage)}</option>`).join('')}</select>`;
+const stageSelect = candidate => `<select class="stage-select" data-candidate-stage="${escapeHTML(candidate.id)}" aria-label="Status for ${escapeHTML(candidate.name)}">${STAGES.map(stage => `<option value="${stage}" ${stage === stageLabel(candidate.stage) || (stage === 'Not shortlisted' && candidate.stage === 'Rejected') ? 'selected' : ''}>${stageLabel(stage)}</option>`).join('')}</select>`;
 const interviewContact = (interview, candidate) => {
   const details = String(interview.contactDetails || '').trim();
   const supplemental = [interview.email || candidate.email, interview.phone || candidate.phone]
@@ -1083,8 +1094,14 @@ function trackerOutcomeStage(candidate, interview) {
   if (['Offer', 'Offer released', 'Joined'].includes(candidate.stage)) return 'Offer';
   return isShortlistedCandidateStage(candidate.stage) ? 'Shortlisted' : null;
 }
+function latestInterviewOutcome(candidate) {
+  const entries = candidateInterviewEntries(candidate);
+  const latest = entries.map((entry, index) => ({ entry, index, date: normalizedDateKey(entry.date || candidate.interviewDate) }))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.index - b.index).at(-1);
+  return latest ? trackerOutcomeStage(candidate, latest.entry) : trackerOutcomeStage(candidate, {});
+}
 function candidateFinalStatusLabel(stage) {
-  const labels = { Shortlisted: 'Interview Shortlisted', Rejected: 'Rejected', Offer: 'Selected / Offered' };
+  const labels = { Shortlisted: 'Interview Shortlisted', Rejected: 'Not shortlisted', Offer: 'Selected / Offered' };
   return stage ? (labels[stage] || stage) : 'In Progress';
 }
 function isUpcomingInterview(candidate, entry, today = localDateKey(new Date())) {
@@ -1103,11 +1120,11 @@ function interviewCompletionSelect(candidate, interview, index) {
 }
 function interviewCandidateStatusSelect(candidate, interview, index) {
   const value = interview.candidateStatus || candidate.interviewStatus || '';
-  const statuses = ['', 'Shortlisted', 'Not Shortlisted', 'Shortlisted for PI', 'Shortlisted for TI', 'Next Round', 'Rescheduled', 'On Hold', 'Withdrawn', 'Blacklisted', 'No Show', 'Awaiting Feedback', 'Offered'];
+  const statuses = ['Shortlisted', 'Not Shortlisted', 'Shortlisted for PI', 'Shortlisted for TI', 'Rescheduled', 'On Hold', 'Candidate Withdrawn', 'Withdrawn by Client', 'Blacklisted', 'No Show', 'Awaiting Feedback', 'Offered', 'Joined'];
   const trimmed = value.trim();
-  const matches = status => status.toLocaleLowerCase() === trimmed.toLocaleLowerCase();
+  const matches = status => status.toLocaleLowerCase() === trimmed.toLocaleLowerCase() || (status === 'Not Shortlisted' && trimmed.toLocaleLowerCase() === 'rejected');
   if (trimmed && !statuses.some(matches)) statuses.push(trimmed);
-  return `<select class="interview-candidate-status-select" data-interview-candidate-status="${escapeHTML(candidate.id)}" data-interview-index="${index}" aria-label="Candidate status for ${escapeHTML(candidate.name)}" title="${escapeHTML(value || 'Not set')}">${statuses.map(status => `<option value="${escapeHTML(status)}" ${matches(status) ? 'selected' : ''}>${escapeHTML(status || 'Not set')}</option>`).join('')}</select>`;
+  return `<select class="interview-candidate-status-select" data-interview-candidate-status="${escapeHTML(candidate.id)}" data-interview-index="${index}" aria-label="Candidate status for ${escapeHTML(candidate.name)}" title="${escapeHTML(value ? stageLabel(value) : 'Select status')}"><option value="" disabled ${!trimmed ? 'selected' : ''}>Select status</option>${statuses.map(status => `<option value="${escapeHTML(status)}" ${matches(status) ? 'selected' : ''}>${escapeHTML(status)}</option>`).join('')}</select>`;
 }
 function interviewCompletionDateInput(candidate, interview, index) {
   const completionStatus = interview.completionStatus || interview.interviewCompletionStatus || '';
@@ -1172,7 +1189,7 @@ function renderRecruiterWeekly(recruiters) {
     });
     return metrics.map((item, index) => ({ ...item, shortlisted: item.shortlisted.size, offers: item.offers.size, joins: item.joins.size, rejected: item.rejected.size, target: days[index].target, periodCandidates }));
   };
-  const labels = [['CV profiles shared', 'shares'], ['Candidates shortlisted', 'shortlisted'], ['Interviews conducted', 'interviews'], ['Offers / closures', 'offers'], ['Candidates joined', 'joins'], ['Candidates rejected', 'rejected']];
+  const labels = [['CV profiles shared', 'shares'], ['Candidates shortlisted', 'shortlisted'], ['Interviews conducted', 'interviews'], ['Offers / closures', 'offers'], ['Candidates joined', 'joins'], ['Candidates not shortlisted', 'rejected']];
   const metricValue = (item, key) => key.startsWith('cvStage:') ? item.cvStages[key.slice(8)] || 0 : item[key];
   root.innerHTML = recruiters.map(recruiter => {
     const values = countsFor(recruiter.name);
@@ -1288,8 +1305,8 @@ function renderRecruiterMonthly(recruiters) {
   root.innerHTML = recruiters.map(recruiter => {
     const report = reportFor(recruiter), sharePercent = shareTarget ? Math.min(100, Math.round(report.shares / shareTarget * 100)) : 0;
     const daily = dailyFor(recruiter);
-    const metrics = [['CV profiles shared', report.shares], ['Unique profiles', report.profiles], ['Shortlisted', report.shortlisted.size], ['Interviews conducted', report.interviews], ['Offers / closures', report.offers.size], ['Candidates joined', report.joins.size], ['Candidates rejected', report.rejected.size], ...Object.entries(report.cvStages).map(([stage, count]) => [`CV stage: ${stage}`, count])];
-    const labels = [['CV profiles shared', 'shares'], ['Candidates shortlisted', 'shortlisted'], ['Interviews conducted', 'interviews'], ['Offers / closures', 'offers'], ['Candidates joined', 'joins'], ['Candidates rejected', 'rejected'], ...Object.keys(report.cvStages).map(stage => [`CV stage: ${stage}`, `cvStage:${stage}`])];
+    const metrics = [['CV profiles shared', report.shares], ['Unique profiles', report.profiles], ['Shortlisted', report.shortlisted.size], ['Interviews conducted', report.interviews], ['Offers / closures', report.offers.size], ['Candidates joined', report.joins.size], ['Candidates not shortlisted', report.rejected.size], ...Object.entries(report.cvStages).map(([stage, count]) => [`CV stage: ${stage}`, count])];
+    const labels = [['CV profiles shared', 'shares'], ['Candidates shortlisted', 'shortlisted'], ['Interviews conducted', 'interviews'], ['Offers / closures', 'offers'], ['Candidates joined', 'joins'], ['Candidates not shortlisted', 'rejected'], ...Object.keys(report.cvStages).map(stage => [`CV stage: ${stage}`, `cvStage:${stage}`])];
     const headers = days.map(item => `<th>${item.date.toLocaleDateString(undefined, { weekday: 'short' })}<small>${item.date.getDate()} ${item.date.toLocaleDateString(undefined, { month: 'short' })}${item.date.getDay() === 6 ? `<br>${item.target ? 'Half day · target 2' : 'Off day'}` : item.date.getDay() === 0 ? '<br>Off day' : '<br>Target 4 shares'}</small></th>`).join('');
     const rows = labels.map(([label, key]) => {
       const stage = key.startsWith('cvStage:') ? key.slice(8) : '';
@@ -1353,17 +1370,17 @@ function renderRecruiterAnalytics() {
     ? rows.filter(row => row.name.toLocaleLowerCase() === selectedRecruiter.toLocaleLowerCase())
     : rows;
   const totals = visibleRows.reduce((sum, row) => ({ cvShares: sum.cvShares + row.cvShares, profiles: sum.profiles + row.profiles.size, shortlisted: sum.shortlisted + row.shortlisted.size, interviews: sum.interviews + row.interviews, selected: sum.selected + row.selected.size, rejected: sum.rejected + row.rejected.size }), { cvShares: 0, profiles: 0, shortlisted: 0, interviews: 0, selected: 0, rejected: 0 });
-  const metricCards = [['CVs shared', totals.cvShares], ['Profiles shared', totals.profiles], ['Shortlisted', totals.shortlisted], ['Interviews conducted', totals.interviews], ['Selected / offered', totals.selected], ['Rejected', totals.rejected]];
+  const metricCards = [['CVs shared', totals.cvShares], ['Profiles shared', totals.profiles], ['Shortlisted', totals.shortlisted], ['Interviews conducted', totals.interviews], ['Selected / offered', totals.selected], ['Not shortlisted', totals.rejected]];
   $('#recruiterAnalyticsMetrics').innerHTML = metricCards.map(([label, value]) => `<article class="recruiter-analytics-metric"><span>${label}</span><strong>${value}</strong></article>`).join('');
   renderHiringAnalytics();
   if (!rows.length || !visibleRows.length) { $('#recruiterAnalytics').innerHTML = `<div class="empty-state compact"><strong>${selectedRecruiter ? 'No activity for this recruiter in the selected period' : 'No recruiter records yet'}</strong><p>${selectedRecruiter ? 'Change the date filters or choose another recruiter.' : 'Assign recruiters to candidates or CV shares to start building recruiter-wise totals.'}</p></div>`; renderRecruiterWeekly(visibleRows); renderRecruiterMonthly(visibleRows); return; }
-  const metrics = [['CV shares', 'cvShares'], ['Shortlisted', 'shortlisted'], ['Interviews conducted', 'interviews'], ['Selected', 'selected'], ['Rejected', 'rejected']];
+  const metrics = [['CV shares', 'cvShares'], ['Shortlisted', 'shortlisted'], ['Interviews conducted', 'interviews'], ['Selected', 'selected'], ['Not shortlisted', 'rejected']];
   const maxByMetric = Object.fromEntries(metrics.map(([, key]) => [key, Math.max(1, ...visibleRows.map(row => key === 'shortlisted' || key === 'selected' || key === 'rejected' ? row[key].size : key === 'interviews' ? row.interviews : row.cvShares))]));
   $('#recruiterAnalytics').innerHTML = visibleRows.map(row => {
     const values = { cvShares: row.cvShares, profiles: row.profiles.size, shortlisted: row.shortlisted.size, interviews: row.interviews, selected: row.selected.size, rejected: row.rejected.size };
     const bars = metrics.map(([label, key]) => `<div class="recruiter-analytics-bar"><span>${label}</span><div class="riq-bar"><i style="width:${Math.round(values[key] / maxByMetric[key] * 100)}%"></i></div><strong>${values[key]}</strong></div>`).join('');
     const details = selectedRecruiter && row.name.toLocaleLowerCase() === selectedRecruiter.toLocaleLowerCase() ? renderRecruiterRecordDetails(row.name) : '';
-    return `<article class="recruiter-analytics-card"><div class="recruiter-analytics-head"><h3>${escapeHTML(row.name)}</h3><span>${values.profiles} unique profiles shared</span></div><div class="recruiter-analytics-counts"><div><span>CV shares</span><strong>${values.cvShares}</strong></div><div><span>Shortlisted</span><strong>${values.shortlisted}</strong></div><div><span>Interviews</span><strong>${values.interviews}</strong></div><div><span>Selected</span><strong>${values.selected}</strong></div><div><span>Rejected</span><strong>${values.rejected}</strong></div></div><div class="recruiter-analytics-bars">${bars}</div>${details}</article>`;
+    return `<article class="recruiter-analytics-card"><div class="recruiter-analytics-head"><h3>${escapeHTML(row.name)}</h3><span>${values.profiles} unique profiles shared</span></div><div class="recruiter-analytics-counts"><div><span>CV shares</span><strong>${values.cvShares}</strong></div><div><span>Shortlisted</span><strong>${values.shortlisted}</strong></div><div><span>Interviews</span><strong>${values.interviews}</strong></div><div><span>Selected</span><strong>${values.selected}</strong></div><div><span>Not shortlisted</span><strong>${values.rejected}</strong></div></div><div class="recruiter-analytics-bars">${bars}</div>${details}</article>`;
   }).join('');
   renderRecruiterWeekly(visibleRows);
   renderRecruiterMonthly(visibleRows);
@@ -1385,7 +1402,7 @@ function renderRecruiterRecordDetails(name) {
 }
 function renderTrackers() {
   const interviewQuery = trackerSearch('interviews');
-  const interviewRows = candidates.flatMap(candidate => candidateInterviewEntries(candidate).map((entry, index) => ({ candidate, entry, index })))
+  let interviewRows = candidates.flatMap(candidate => candidateInterviewEntries(candidate).map((entry, index) => ({ candidate, entry, index })))
     .filter(({ candidate, entry }) => dateFilterMatch(candidateDate(candidate, entry)) && recruiterFilterMatches(entry.recruiter || candidate.recruiter) && candidateMatch({ ...candidate, company: entry.company || candidate.company, role: entry.role || candidate.role, recruiter: entry.recruiter || candidate.recruiter, stage: entry.candidateStatus || candidate.interviewStatus || candidate.stage, feedback: entry.remarks || candidate.feedback, remarks: entry.clientStatus || candidate.clientStatus }, interviewQuery));
   sortByDate(interviewRows);
   const today = localDateKey(new Date());
@@ -1401,17 +1418,40 @@ function renderTrackers() {
   });
   const uniqueInterviewCandidatesAtStages = stages => [...latestInterviewOutcomes.values()]
     .filter(({ stage }) => stages.includes(stage)).length;
+  const candidateNotOffered = candidate => {
+    const latestInterview = sortedCandidateInterviews(candidate).at(-1) || {};
+    const excludedStatuses = new Set(['joined', 'offer', 'offered', 'offer released', 'shortlisted', 'shortlisted for pi', 'shortlisted for ti', 'not shortlisted', 'rejected', 'rescheduled']);
+    const statuses = [candidate.stage, latestInterview.candidateStatus, latestInterview.clientStatus, latestInterview.finalCall,
+      candidate.interviewStatus, candidate.clientStatus].map(value => String(value || '').trim().toLocaleLowerCase());
+    return !statuses.some(status => excludedStatuses.has(status))
+      && !['Offer', 'Offer released', 'Joined', 'Shortlisted', 'Rejected'].includes(latestInterviewOutcome(candidate));
+  };
+  const notOfferedCandidateIds = new Set(interviewRows.filter(({ candidate }) => candidateNotOffered(candidate)).map(({ candidate }) => candidate.id));
+  const awaitingFeedbackCandidateIds = new Set(interviewRows.filter(({ candidate }) => {
+    const latestInterview = sortedCandidateInterviews(candidate).at(-1) || {};
+    return [candidate.stage, latestInterview.candidateStatus, latestInterview.clientStatus, candidate.interviewStatus, candidate.clientStatus]
+      .some(value => /await.*feedback/i.test(String(value || '')));
+  }).map(({ candidate }) => candidate.id));
   renderSectionMetrics('#interviewSectionMetrics', [
     ['Total interviews', interviewRows.length],
     ['Shortlisted', uniqueInterviewCandidatesAtStages([...SHORTLISTED_CANDIDATE_STAGES])],
     ['Offered', uniqueInterviewCandidatesAtStages(['Offer', 'Offer released', 'Joined'])],
-    ['Rejected', uniqueInterviewCandidatesAtStages(['Rejected'])]
+    ['Not shortlisted', uniqueInterviewCandidatesAtStages(['Rejected'])],
+    ['Not offered', notOfferedCandidateIds.size],
+    ['Awaiting feedback', awaitingFeedbackCandidateIds.size]
   ]);
-  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td><td>${candidateReferenceMarkup(candidate)}</td><td>${recruiterReferenceMarkup(entry.recruiter || candidate.recruiter)}</td>${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td><td>${escapeHTML(candidateFinalStatusLabel(trackerOutcomeStage(candidate, entry)))}</td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
+  const interviewMetric = activeSectionMetrics['#interviewSectionMetrics'];
+  if (interviewMetric === 'Not offered') interviewRows = interviewRows.filter(({ candidate }) => notOfferedCandidateIds.has(candidate.id));
+  else if (interviewMetric === 'Awaiting feedback') interviewRows = interviewRows.filter(({ candidate }) => awaitingFeedbackCandidateIds.has(candidate.id));
+  else if (interviewMetric && interviewMetric !== 'Total interviews') {
+    const target = interviewMetric === 'Shortlisted' ? 'Shortlisted' : interviewMetric === 'Offered' ? 'Offer' : 'Rejected';
+    interviewRows = interviewRows.filter(({ candidate }) => latestInterviewOutcome(candidate) === target);
+  }
+  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td><td>${candidateReferenceMarkup(candidate)}</td><td>${recruiterReferenceMarkup(entry.recruiter || candidate.recruiter)}</td>${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td><td>${escapeHTML(candidateFinalStatusLabel(latestInterviewOutcome(candidate)))}</td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
   $('#interviewEmpty').hidden = interviewRows.length > 0;
   const offerQuery = trackerSearch('offers');
-  const offerCandidates = candidates.filter(candidate => {
-    return ['Selected', 'Offer', 'Offer released'].includes(candidate.stage)
+  let offerCandidates = candidates.filter(candidate => {
+    return ['Selected', 'Offer', 'Offer released', 'Joined'].includes(candidate.stage)
       && (dateFilterMatch(shortlistCandidateDate(candidate)) || dateFilterMatch(offerDate(candidate)))
       && candidateMatchesRecruiter(candidate) && candidateMatch(candidate, offerQuery);
   });
@@ -1435,6 +1475,11 @@ function renderTrackers() {
     }).length],
     ['Missing joining date', offerCandidates.filter(candidate => ['Offer', 'Offer released'].includes(candidate.stage) && !normalizedDateKey(candidate.doj)).length]
   ]);
+  const offerMetric = activeSectionMetrics['#shortlistedSectionMetrics'];
+  if (offerMetric === 'Offered / not joined') offerCandidates = offerCandidates.filter(candidate => ['Offer', 'Offer released'].includes(candidate.stage));
+  else if (offerMetric === 'Joined') offerCandidates = offerCandidates.filter(candidate => candidate.stage === 'Joined');
+  else if (offerMetric === 'Upcoming joining (next 30 days)') offerCandidates = offerCandidates.filter(candidate => upcomingCandidateIds.has(candidate.id));
+  else if (offerMetric === 'Missing joining date') offerCandidates = offerCandidates.filter(candidate => ['Offer', 'Offer released'].includes(candidate.stage) && !normalizedDateKey(candidate.doj));
   $('#offerRows').innerHTML = offerCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td><td>${recruiterReferenceMarkup(c.recruiter)}</td>${td(c.month || shortlistCandidateDate(c)?.slice(0, 7) || '')}${td(c.company)}${td(c.role)}<td>${candidateReferenceMarkup(c)}</td><td>${stageSelect(c)}</td>${td(c.finalCall)}${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
   $('#offerEmpty').hidden = offerCandidates.length > 0;
   renderCvShares();
@@ -1447,14 +1492,18 @@ function renderCvShares() {
   const query = trackerSearch('cvshares');
   const fields = ['recruiter', 'shareStatus', 'company', 'role', 'candidateName', 'designation', 'location', 'workLocation', 'experience', 'currentCompany', 'currentCtc', 'expectedCtc', 'noticePeriod', 'remarks', 'phone', 'email', 'cvStage'];
   const stageFilter = $('#cvShareStageFilter').value;
-  const rows = cvShares.filter(share => (!stageFilter || cvShareStage(share) === stageFilter) && dateFilterMatch(cvShareDate(share)) && recruiterFilterMatches(share.recruiter) && fields.some(field => String(share[field] || '').toLowerCase().includes(query)));
+  let rows = cvShares.filter(share => (!stageFilter || cvShareStage(share) === stageFilter) && dateFilterMatch(cvShareDate(share)) && recruiterFilterMatches(share.recruiter) && fields.some(field => String(share[field] || '').toLowerCase().includes(query)));
   rows.sort((a, b) => compareDates(cvShareDate(a), cvShareDate(b)));
   renderSectionMetrics('#cvShareSectionMetrics', [
     ['CV shares', rows.length],
     ['Awaiting feedback', rows.filter(share => cvShareStage(share) === 'Awaiting feedback').length],
     ['Shortlisted', rows.filter(share => ['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI'].includes(cvShareStage(share))).length],
-    ['Rejected', rows.filter(share => ['Rejected', 'Not shortlisted'].includes(cvShareStage(share))).length]
+    ['Not shortlisted', rows.filter(share => ['Rejected', 'Not shortlisted'].includes(cvShareStage(share))).length]
   ]);
+  const cvMetric = activeSectionMetrics['#cvShareSectionMetrics'];
+  if (cvMetric === 'Awaiting feedback') rows = rows.filter(share => cvShareStage(share) === 'Awaiting feedback');
+  else if (cvMetric === 'Shortlisted') rows = rows.filter(share => ['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI'].includes(cvShareStage(share)));
+  else if (cvMetric === 'Not shortlisted') rows = rows.filter(share => ['Rejected', 'Not shortlisted'].includes(cvShareStage(share)));
   const pageSize = 200, pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   cvSharePage = Math.min(cvSharePage, pageCount - 1);
   const pageRows = rows.slice(cvSharePage * pageSize, (cvSharePage + 1) * pageSize);
@@ -1588,8 +1637,8 @@ const TRACKER_DETAIL_METRICS = [
   ['Interview Shortlisted', ['interviewShortlisted']],
   ['Interviews Conducted', ['interviewsConducted']],
   ['Selected / Offered', ['selected', 'offered']],
-  ['CV Rejected', ['cvRejected']],
-  ['Interview Rejected', ['interviewRejected']]
+  ['CV Not shortlisted', ['cvRejected']],
+  ['Interview Not shortlisted', ['interviewRejected']]
 ];
 const trackerDateLabel = value => new Date(`${value}T12:00:00`).toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' });
 function currentTrackerRange() {
@@ -1672,7 +1721,7 @@ function refreshTrackerRecordMetrics(report) {
     const isCvShortlisted = ['shortlisted', 'shortlisted for ti'].includes(stage)
       || historyStages.some(item => ['shortlisted', 'shortlisted for ti'].includes(item));
     if (!isCvShortlisted && inRange(share.sharedAt)) {
-      addShareMetric('cvRejected', stage === 'rejected' ? 'Rejected' : 'Not shortlisted', share.sharedAt);
+      addShareMetric('cvRejected', 'Not shortlisted', share.sharedAt);
     }
   }
   for (const candidate of candidates) {
@@ -1738,8 +1787,8 @@ const TRACKER_METRIC_CARDS = [
   { key: 'interviewShortlisted', label: 'Interview Shortlisted', metrics: ['interviewShortlisted'], targetTab: 'interviews', tabLabel: 'Interview Tracker', hint: 'View interview shortlist statuses' },
   { key: 'interviewsConducted', label: 'Interviews Conducted', metrics: ['interviewsConducted'], targetTab: 'interviews', tabLabel: 'Interview Tracker', hint: 'View interview rounds' },
   { key: 'selectedOffered', label: 'Selected / Offered', metrics: ['selected', 'offered'], targetTab: 'offers', tabLabel: 'Shortlisted / Offered / Joined', hint: 'View offers' },
-  { key: 'cvRejected', label: 'CV Rejected', metrics: ['cvRejected'], targetTab: 'cvshares', tabLabel: 'CV Shared', hint: 'View CV shares not shortlisted' },
-  { key: 'interviewRejected', label: 'Interview Rejected', metrics: ['interviewRejected'], targetTab: 'interviews', tabLabel: 'Interview Tracker', hint: 'View rejected or not shortlisted statuses' }
+  { key: 'cvRejected', label: 'CV Not shortlisted', metrics: ['cvRejected'], targetTab: 'cvshares', tabLabel: 'CV Shared', hint: 'View CV shares not shortlisted' },
+  { key: 'interviewRejected', label: 'Interview Not shortlisted', metrics: ['interviewRejected'], targetTab: 'interviews', tabLabel: 'Interview Tracker', hint: 'View candidates not shortlisted' }
 ];
 function trackerCardValue(report, key) {
   if (key === 'selectedOffered') return `${report.summary.selected} / ${report.summary.offered}`;
@@ -1784,7 +1833,7 @@ function openLinkedTrackerTab(targetTab, searchValue = '') {
     if (input) input.value = searchValue;
   } else if (targetTab === 'pipeline') {
     if ($('#search')) $('#search').value = searchValue;
-    if ($('#stageFilter')) $('#stageFilter').value = searchValue ? '' : 'Rejected';
+    if ($('#stageFilter')) $('#stageFilter').value = searchValue ? '' : 'Not shortlisted';
   }
   render();
   activateTrackerTab(targetTab);
@@ -2357,12 +2406,14 @@ async function loadImportReports() {
       ['Interview rounds', importTotals.interviews],
       ['CV shares', importTotals.cvShares]
     ]);
-    $("#historicalImportReports").innerHTML = importReports.map(item => `<article class="historical-import-report"><label class="archive-select"><input type="checkbox" data-import-archive-select="${escapeHTML(item.id)}" ${selectedImportArchiveIds.has(item.id) ? "checked" : ""} aria-label="Select archived workbook ${escapeHTML(item.sourceName)}"></label><div class="archive-report-main"><strong>${escapeHTML(item.sourceName)}</strong><small>${escapeHTML(new Date(item.importedAt).toLocaleString())}</small><span>${(item.report?.worksheets || []).map(sheet => `${escapeHTML(sheet.name)} (${sheet.populatedRows} rows)`).join(" | ")}</span><small>${item.report?.candidatesCreated || 0} candidates | ${item.report?.interviewsAdded || 0} interview rounds | ${item.report?.cvSharesAdded || 0} CV shares | original workbook archived</small><div class="archive-report-actions"><a href="/api/ta-imports/${encodeURIComponent(item.id)}.xlsx">Download archived workbook</a><button class="action-button" type="button" data-edit-import-archive="${escapeHTML(item.id)}">Rename</button><button class="action-button delete" type="button" data-delete-import-archive="${escapeHTML(item.id)}">Delete archive</button></div></div></article>`).join("") || "<p class=\"empty-state compact\">No historical imports yet.</p>";
+    const importMetric = activeSectionMetrics['#importHistoryMetrics'];
+    const visibleReports = importReports.filter(item => importMetric === 'Candidates imported' ? Number(item.report?.candidatesCreated) > 0 : importMetric === 'Interview rounds' ? Number(item.report?.interviewsAdded) > 0 : importMetric === 'CV shares' ? Number(item.report?.cvSharesAdded) > 0 : true);
+    $("#historicalImportReports").innerHTML = visibleReports.map(item => `<article class="historical-import-report"><label class="archive-select"><input type="checkbox" data-import-archive-select="${escapeHTML(item.id)}" ${selectedImportArchiveIds.has(item.id) ? "checked" : ""} aria-label="Select archived workbook ${escapeHTML(item.sourceName)}"></label><div class="archive-report-main"><strong>${escapeHTML(item.sourceName)}</strong><small>${escapeHTML(new Date(item.importedAt).toLocaleString())}</small><span>${(item.report?.worksheets || []).map(sheet => `${escapeHTML(sheet.name)} (${sheet.populatedRows} rows)`).join(" | ")}</span><small>${item.report?.candidatesCreated || 0} candidates | ${item.report?.interviewsAdded || 0} interview rounds | ${item.report?.cvSharesAdded || 0} CV shares | original workbook archived</small><div class="archive-report-actions"><a href="/api/ta-imports/${encodeURIComponent(item.id)}.xlsx">Download archived workbook</a><button class="action-button" type="button" data-edit-import-archive="${escapeHTML(item.id)}">Rename</button><button class="action-button delete" type="button" data-delete-import-archive="${escapeHTML(item.id)}">Delete archive</button></div></div></article>`).join("") || "<p class=\"empty-state compact\">No matching import records.</p>";
     $("#selectedImportArchiveCount").textContent = selectedImportArchiveIds.size;
     $("#clearImportArchiveSelection").disabled = selectedImportArchiveIds.size === 0;
     $("#deleteSelectedImportArchives").disabled = selectedImportArchiveIds.size === 0;
     $("#selectAllImportArchives").disabled = importReports.length === 0;
-    const visibleIds = importReports.map(item => item.id), selectedVisible = visibleIds.filter(id => selectedImportArchiveIds.has(id)).length;
+    const visibleIds = visibleReports.map(item => item.id), selectedVisible = visibleIds.filter(id => selectedImportArchiveIds.has(id)).length;
     $("#selectAllImportArchives").checked = visibleIds.length > 0 && selectedVisible === visibleIds.length;
     $("#selectAllImportArchives").indeterminate = selectedVisible > 0 && selectedVisible < visibleIds.length;
   } catch (error) {
@@ -2422,6 +2473,15 @@ $('#dateSort').value = savedTalentViewState.sort === 'oldest' ? 'oldest' : 'newe
 if (savedTalentViewState.misCompany) $('#misCompanyFilter').insertAdjacentHTML('beforeend', `<option value="${escapeHTML(savedTalentViewState.misCompany)}">${escapeHTML(savedTalentViewState.misCompany)}</option>`);
 activateTrackerTab(savedTalentViewState.tab || 'cvshares', false);
 document.querySelectorAll('[data-add-candidate]').forEach(button => button.addEventListener('click', addCandidate));
+document.querySelectorAll('.section-summary-metrics').forEach(root => root.addEventListener('click', event => {
+  const card = event.target.closest('[data-summary-tab]');
+  if (!card?.dataset.summaryTab) return;
+  const selector = `#${root.id}`;
+  activeSectionMetrics[selector] = activeSectionMetrics[selector] === card.dataset.summaryKey ? '' : card.dataset.summaryKey;
+  activateTrackerTab(card.dataset.summaryTab);
+  if (card.dataset.summaryTab === 'importhistory') loadImportReports();
+  else render();
+}));
 document.querySelectorAll('[data-export]').forEach(button => button.addEventListener('click', exportExcel));
 document.querySelectorAll('[data-search]').forEach(input => input.addEventListener('input', debounce(() => { cvSharePage = 0; importedSharePage = 0; renderTrackers(); })));
 document.querySelectorAll('#interviewRows, #offerRows').forEach(body => body.addEventListener('change', async event => {
