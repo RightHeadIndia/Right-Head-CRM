@@ -157,7 +157,7 @@ function renderRecruiterOptions() {
   }
   const directoryHTML = sorted.map(name => {
     const person = recruiterDirectory.find(item => item.name.toLocaleLowerCase() === name.toLocaleLowerCase());
-    return `<div class="recruiter-directory-row"><span>${escapeHTML(name)}<small>${person?.email ? escapeHTML(person.email) : 'No login set'}</small></span>${person?.id ? `<button class="secondary-button" type="button" data-set-recruiter-login="${escapeHTML(person.id)}" data-recruiter-name="${escapeHTML(name)}" data-recruiter-email="${escapeHTML(person.email || '')}">${person.email ? 'Reset login' : 'Set login'}</button>` : ''}<button class="secondary-button" type="button" data-rename-recruiter="${escapeHTML(person?.id || '')}" data-recruiter-name="${escapeHTML(name)}">Rename</button><button class="action-button delete" type="button" data-delete-recruiter="${escapeHTML(person?.id || '')}" data-recruiter-name="${escapeHTML(name)}">Delete</button></div>`;
+    return `<div class="recruiter-directory-row"><span>${person?.referenceCode ? `<strong class="ta-reference-code">${escapeHTML(person.referenceCode)}</strong> · ` : ''}${escapeHTML(name)}<small>${person?.email ? escapeHTML(person.email) : 'No login set'}</small></span>${person?.id ? `<button class="secondary-button" type="button" data-set-recruiter-login="${escapeHTML(person.id)}" data-recruiter-name="${escapeHTML(name)}" data-recruiter-email="${escapeHTML(person.email || '')}">${person.email ? 'Reset login' : 'Set login'}</button>` : ''}<button class="secondary-button" type="button" data-rename-recruiter="${escapeHTML(person?.id || '')}" data-recruiter-name="${escapeHTML(name)}">Rename</button><button class="action-button delete" type="button" data-delete-recruiter="${escapeHTML(person?.id || '')}" data-recruiter-name="${escapeHTML(name)}">Delete</button></div>`;
   }).join('') || '<p class="muted">No recruiters yet.</p>';
   const directory = $('#recruiterDirectory');
   if (directory) directory.innerHTML = directoryHTML;
@@ -506,7 +506,7 @@ function candidateDetailsMarkup(item) {
   const interviewsSorted = sortedCandidateInterviews(item);
   const finalStage = candidateFinalStageFromLastInterview(item);
   const fields = [
-    ['Email', item.email], ['Phone', item.phone], ['Contact details', item.contactDetails], ['Month', item.month],
+    ['Candidate ID', item.referenceCode], ['Email', item.email], ['Phone', item.phone], ['Contact details', item.contactDetails], ['Month', item.month],
     ['Interview date', item.interviewDate], ['Interview completion', item.interviewCompletionStatus], ['Interview completed on', item.interviewCompletedAt], ['Interview mode', item.interviewMode], ['Interview time', item.interviewTime],
     ['Candidate status', item.interviewStatus], ['Client status', item.clientStatus], ['Shared date', item.sharedDate],
     ['Shortlisted date', item.shortlistedDate], ['Selected date', item.selectedDate], ['Offer date', item.offeredDate], ['Rejected date', item.rejectedDate],
@@ -523,10 +523,19 @@ function candidateDetailsMarkup(item) {
   const finalLine = finalStage ? `<div><strong>Final status (from last interview)</strong><span>${escapeHTML(candidateFinalStatusLabel(finalStage))}</span></div>` : '<div><strong>Final status (from last interview)</strong><span>In Progress</span></div>';
   return `<div class="all-candidate-details">${finalLine}${fields.map(([label, value]) => `<div><strong>${escapeHTML(label)}</strong><span>${escapeHTML(value)}</span></div>`).join('')}${interviews ? `<section><strong>Interview history (oldest → latest)</strong><ul>${interviews}</ul></section>` : ''}${history ? `<section><strong>Status history</strong><ul>${history}</ul></section>` : ''}</div>`;
 }
+function recruiterReferenceMarkup(name) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return '?';
+  const person = recruiterDirectory.find(item => item.name.toLocaleLowerCase() === cleanName.toLocaleLowerCase());
+  return `${person?.referenceCode ? `<span class="ta-reference-code">${escapeHTML(person.referenceCode)}</span><span class="reference-code-separator"> · </span>` : ''}${escapeHTML(cleanName)}`;
+}
+function candidateReferenceMarkup(candidate) {
+  return `${candidate?.referenceCode ? `<span class="ta-reference-code">${escapeHTML(candidate.referenceCode)}</span><span class="reference-code-separator"> · </span>` : ''}${escapeHTML(candidate?.name || '?')}`;
+}
 function render() {
   const query = $('#search').value.trim().toLowerCase();
   const stage = $('#stageFilter').value;
-  const visible = candidates.filter(item => [item.name, item.role, item.email, item.phone, item.source, item.company, item.recruiter, item.contactDetails, item.notes, item.feedback, item.remarks].some(value => String(value || '').toLowerCase().includes(query)) && (!stage || item.stage === stage || (stage === 'Shortlisted' && isShortlistedCandidateStage(item.stage))) && candidateMatchesDateFilter(item) && candidateMatchesRecruiter(item))
+  const visible = candidates.filter(item => [item.referenceCode, item.name, item.role, item.email, item.phone, item.source, item.company, item.recruiter, item.contactDetails, item.notes, item.feedback, item.remarks].some(value => String(value || '').toLowerCase().includes(query)) && (!stage || item.stage === stage || (stage === 'Shortlisted' && isShortlistedCandidateStage(item.stage))) && candidateMatchesDateFilter(item) && candidateMatchesRecruiter(item))
     .sort((a, b) => compareDates(candidateDate(a), candidateDate(b)));
   const interviewCandidates = visible.filter(item => candidateInterviewEntries(item).length > 0);
   renderSectionMetrics('#candidateSectionMetrics', [
@@ -537,10 +546,10 @@ function render() {
   ]);
   $('#candidateRows').innerHTML = visible.map(item => `<tr data-id="${escapeHTML(item.id)}">
     <td><input type="checkbox" data-candidate-select="${escapeHTML(item.id)}" aria-label="Select ${escapeHTML(item.name)}"></td>
-    <td><span class="candidate-name">${escapeHTML(item.name)}</span>${item.email ? `<span class="candidate-email">${escapeHTML(item.email)}</span>` : ''}</td>
+    <td>${item.referenceCode ? `<span class="ta-reference-code">${escapeHTML(item.referenceCode)}</span><span class="reference-code-separator"> · </span>` : ''}<span class="candidate-name">${escapeHTML(item.name)}</span>${item.email ? `<span class="candidate-email">${escapeHTML(item.email)}</span>` : ''}</td>
     <td>${escapeHTML(item.role)}</td>
     <td>${escapeHTML(item.company || '”?')}</td>
-    <td>${escapeHTML(item.recruiter || '”?')}</td>
+    <td>${recruiterReferenceMarkup(item.recruiter)}</td>
     <td>${escapeHTML(item.source || '”?')}</td>
     <td><label class="sr-only" for="stage-${escapeHTML(item.id)}">Stage for ${escapeHTML(item.name)}</label><select class="stage-select stage-${escapeHTML(item.stage)}" id="stage-${escapeHTML(item.id)}" data-action="stage">${STAGES.map(option => `<option value="${option}" ${item.stage === option ? 'selected' : ''}>${stageLabel(option)}</option>`).join('')}</select></td>
     <td>${displayDate(item.createdAt)}</td>
@@ -1037,7 +1046,7 @@ $('#logout').addEventListener('click', async () => {
 });
 
 const trackerSearch = name => document.querySelector(`[data-search="${name}"]`)?.value.trim().toLowerCase() || '';
-const candidateMatch = (candidate, query) => [candidate.name, candidate.company, candidate.role, candidate.recruiter, stageLabel(candidate.stage), candidate.feedback, candidate.remarks].some(value => String(value || '').toLowerCase().includes(query));
+const candidateMatch = (candidate, query) => [candidate.referenceCode, candidate.name, candidate.company, candidate.role, candidate.recruiter, stageLabel(candidate.stage), candidate.feedback, candidate.remarks].some(value => String(value || '').toLowerCase().includes(query));
 const td = value => `<td>${escapeHTML(value || '?')}</td>`;
 const stageSelect = candidate => `<select class="stage-select" data-candidate-stage="${escapeHTML(candidate.id)}" aria-label="Status for ${escapeHTML(candidate.name)}">${STAGES.map(stage => `<option value="${stage}" ${candidate.stage === stage ? 'selected' : ''}>${stageLabel(stage)}</option>`).join('')}</select>`;
 const interviewContact = (interview, candidate) => {
@@ -1398,7 +1407,7 @@ function renderTrackers() {
     ['Offered', uniqueInterviewCandidatesAtStages(['Offer', 'Offer released', 'Joined'])],
     ['Rejected', uniqueInterviewCandidatesAtStages(['Rejected'])]
   ]);
-  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td>${td(candidate.name)}${td(entry.recruiter || candidate.recruiter)}${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td><td>${escapeHTML(candidateFinalStatusLabel(trackerOutcomeStage(candidate, entry)))}</td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
+  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td><td>${candidateReferenceMarkup(candidate)}</td><td>${recruiterReferenceMarkup(entry.recruiter || candidate.recruiter)}</td>${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td><td>${escapeHTML(candidateFinalStatusLabel(trackerOutcomeStage(candidate, entry)))}</td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
   $('#interviewEmpty').hidden = interviewRows.length > 0;
   const offerQuery = trackerSearch('offers');
   const offerCandidates = candidates.filter(candidate => {
@@ -1426,7 +1435,7 @@ function renderTrackers() {
     }).length],
     ['Missing joining date', offerCandidates.filter(candidate => ['Offer', 'Offer released'].includes(candidate.stage) && !normalizedDateKey(candidate.doj)).length]
   ]);
-  $('#offerRows').innerHTML = offerCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td>${td(c.recruiter)}${td(c.month || shortlistCandidateDate(c)?.slice(0, 7) || '')}${td(c.company)}${td(c.role)}${td(c.name)}<td>${stageSelect(c)}</td>${td(c.finalCall)}${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
+  $('#offerRows').innerHTML = offerCandidates.map(c => `<tr><td><input type="checkbox" data-candidate-select="${escapeHTML(c.id)}" aria-label="Select ${escapeHTML(c.name)}"></td><td>${recruiterReferenceMarkup(c.recruiter)}</td>${td(c.month || shortlistCandidateDate(c)?.slice(0, 7) || '')}${td(c.company)}${td(c.role)}<td>${candidateReferenceMarkup(c)}</td><td>${stageSelect(c)}</td>${td(c.finalCall)}${td(c.doj)}${td(c.remarks || c.interviews?.at(-1)?.remarks)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(c.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(c.id)}">Delete</button></td></tr>`).join('');
   $('#offerEmpty').hidden = offerCandidates.length > 0;
   renderCvShares();
   renderImportedShareHistory();
@@ -1793,7 +1802,7 @@ function renderTrackerMetricDetails(report = trackerReport, range = currentTrack
   panel.hidden = false;
   panel.innerHTML = `<div class="tracker-metric-details-head"><div><strong>${escapeHTML(card.label)} · ${rows.length} linked record${rows.length === 1 ? '' : 's'}</strong><span>${escapeHTML(trackerDateLabel(range.startDate))} – ${escapeHTML(trackerDateLabel(range.endDate))}</span></div><div class="tracker-metric-details-actions"><button class="secondary-button" type="button" data-open-tracker-tab="${escapeHTML(card.targetTab)}">Open in ${escapeHTML(card.tabLabel)} →</button><button class="close-button" type="button" data-close-tracker-details aria-label="Close linked records">×</button></div></div>${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Candidate</th><th>Recruiter</th><th>Company</th><th>Profile</th><th>Date</th><th>Stage / status</th><th></th></tr></thead><tbody>${rows.map(item => {
     const canEdit = item.sourceId && ((item.sourceType === 'cvshare' && cvShares.some(s => s.id === item.sourceId)) || (item.sourceType !== 'cvshare' && candidates.some(c => c.id === item.sourceId)));
-    return `<tr><td><strong>${escapeHTML(item.candidate || '—')}</strong></td><td>${escapeHTML(item.recruiter || '—')}</td><td>${escapeHTML(item.company || '—')}</td><td>${escapeHTML(item.role || '—')}</td><td>${escapeHTML(item.date ? formatInterviewDate(item.date) : '—')}</td><td>${escapeHTML(item.stage || card.label)}</td><td><div class="row-actions">${canEdit ? `<button class="action-button" type="button" data-open-linked-record="${escapeHTML(item.sourceId)}" data-linked-source="${escapeHTML(item.sourceType || 'candidate')}">Edit</button>` : ''}<button class="action-button" type="button" data-open-tracker-tab="${escapeHTML(card.targetTab)}" data-linked-query="${escapeHTML(item.candidate || item.company || '')}">View</button></div></td></tr>`;
+    return `<tr><td><strong>${escapeHTML(item.candidate || '—')}</strong></td><td>${recruiterReferenceMarkup(item.recruiter)}</td><td>${escapeHTML(item.company || '—')}</td><td>${escapeHTML(item.role || '—')}</td><td>${escapeHTML(item.date ? formatInterviewDate(item.date) : '—')}</td><td>${escapeHTML(item.stage || card.label)}</td><td><div class="row-actions">${canEdit ? `<button class="action-button" type="button" data-open-linked-record="${escapeHTML(item.sourceId)}" data-linked-source="${escapeHTML(item.sourceType || 'candidate')}">Edit</button>` : ''}<button class="action-button" type="button" data-open-tracker-tab="${escapeHTML(card.targetTab)}" data-linked-query="${escapeHTML(item.candidate || item.company || '')}">View</button></div></td></tr>`;
   }).join('')}</tbody></table></div>` : `<p class="empty-state compact">No ${escapeHTML(card.label.toLowerCase())} records in this date/recruiter filter.</p>`}`;
 }
 function renderRecruitmentTracker(report = trackerReport) {

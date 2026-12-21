@@ -233,6 +233,8 @@ th:first-child, td:first-child { padding-left: 22px; }
 td { padding: 13px 16px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 11px; white-space: nowrap; }
 .candidate-name { color: var(--ink); font-size: 12px; font-weight: 700; }
 .candidate-email { display: block; margin-top: 3px; color: var(--subtle); font-size: 10px; }
+.ta-reference-code { color: var(--brand); font-size: 11px; font-weight: 750; letter-spacing: .02em; white-space: nowrap; }
+.reference-code-separator { color: var(--muted); font-size: 11px; }
 .raw-status { display: block; margin-top: 4px; color: var(--subtle); font-size: 9px; }
 .stage-pill { display: inline-flex; align-items: center; padding: 5px 9px; border: 1px solid var(--brand-border); border-radius: 99px; background: var(--brand-soft); color: var(--brand); font-size: 10px; font-weight: 600; }
 .stage-Screening, .stage-Interview, .stage-Offer, .stage-Joining, .stage-Rejected, .stage-Blacklisted, .stage-Withdrawn, .stage-Joined { border-color: var(--brand-border); background: var(--brand-soft); color: var(--brand); }

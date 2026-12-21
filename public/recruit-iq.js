@@ -118,22 +118,18 @@ async function saveJobRecord(body) {
 }
 function renderMetrics(dashboard) {
   const values = [
-    ['Total Jobs', dashboard.totalJobs], ['Active Jobs', dashboard.activeJobs],
-    ['Total CVs Uploaded', dashboard.totalCVs], ['Successfully Processed CVs', dashboard.processedCVs],
-    ['Failed Processing', dashboard.failedProcessing], ['Excellent Matches', dashboard.excellentMatches],
-    ['Good Matches', dashboard.goodMatches], ['Shortlisted Candidates', dashboard.shortlisted],
-    ['Interviews Scheduled', dashboard.interviewsScheduled], ['Selected Candidates', dashboard.selected]
+    ['Job Openings', dashboard.totalJobs], ['Active Jobs', dashboard.activeJobs],
+    ['CVs Uploaded', dashboard.totalCVs], ['Successfully Processed', dashboard.processedCVs],
+    ['Good Matches', dashboard.excellentMatches], ['Poor Matches', dashboard.poorMatches]
   ];
   $('#metrics').innerHTML = values.map(([label, count]) => `<article class="riq-metric"><span>${escapeHtml(label)}</span><strong>${Number(count || 0)}</strong></article>`).join('');
-  const distribution = [['Excellent Match', '#1f8d62'], ['Good Match', '#1f61b3'], ['Moderate Match', '#c17a16'], ['Low Match', '#a33d36']];
+  const distribution = [['Good Match', '#1f8d62'], ['Poor Match', '#a33d36']];
   const max = Math.max(1, ...distribution.map(([name]) => dashboard.distribution?.[name] || 0));
   $('#distribution').innerHTML = distribution.map(([name, color]) => {
     const count = dashboard.distribution?.[name] || 0;
     return `<div class="riq-chart-row"><span>${escapeHtml(name)}</span><div class="riq-bar"><i style="width:${Math.round(count / max * 100)}%;background:${color}"></i></div><b>${count}</b></div>`;
   }).join('') || '<p class="riq-empty">No match reports saved yet.</p>';
-  $('#jobStats').innerHTML = dashboard.jobs?.length ? `<table class="riq-table"><thead><tr><th>Job opening</th><th>Candidates</th><th>Excellent matches</th><th>Shortlisted</th></tr></thead><tbody>${dashboard.jobs.map(job => `<tr><td>${escapeHtml(job.title)}</td><td>${job.candidates}</td><td>${job.excellent}</td><td>${job.shortlisted}</td></tr>`).join('')}</tbody></table>` : '<p class="riq-empty">Create a job opening to see job-wise screening statistics.</p>';
-  const maxFunnel = Math.max(1, ...(dashboard.funnel || []).map(item => item.count));
-  $('#funnel').innerHTML = (dashboard.funnel || []).map(item => `<div class="riq-chart-row"><span>${escapeHtml(item.status)}</span><div class="riq-bar"><i style="width:${Math.round(item.count / maxFunnel * 100)}%"></i></div><b>${item.count}</b></div>`).join('') || '<p class="riq-empty">No candidates in the funnel yet.</p>';
+  $('#jobStats').innerHTML = dashboard.jobs?.length ? `<table class="riq-table"><thead><tr><th>Job opening</th><th>CVs matched</th><th>Good matches</th></tr></thead><tbody>${dashboard.jobs.map(job => `<tr><td>${escapeHtml(job.title)}</td><td>${job.candidates}</td><td>${job.excellent}</td></tr>`).join('')}</tbody></table>` : '<p class="riq-empty">Create a job opening to see job-wise matching statistics.</p>';
 }
 function renderJobs() {
   const options = state.jobs.map(job => `<option value="${escapeHtml(job.id)}">${escapeHtml(job.title)}${job.status === 'Active' ? '' : ' (Closed)'}</option>`).join('');
@@ -247,7 +243,6 @@ function updateRecruiterFilterOptions() {
 
   populate('#candidateRecruiterFilter', 'All recruiters');
   populate('#matchRecruiterFilter', 'All recruiters');
-  populate('#shortlistRecruiterFilter', 'All recruiters');
 }
 
 function renderCandidates() {
@@ -289,14 +284,12 @@ function renderMatches() {
   const matchedCandidates = new Set(state.matches.filter(match => !jobId || match.jobId === jobId).map(match => match.candidateId));
   const pending = state.candidates.filter(candidate => candidate.hasCv && !matchedCandidates.has(candidate.id)).length;
   const scoreOf = match => Math.max(0, Math.min(100, Number(match.total) || 0));
-  const bandFor = score => score >= 80 ? 'Strong Match' : score >= 60 ? 'Moderate Match' : score >= 40 ? 'Weak Match' : 'Not Suitable';
+  const bandFor = score => score >= 60 ? 'Good Match' : 'Poor Match';
   const bands = [
-    { name: 'Strong', color: '#13845b', count: 0 },
-    { name: 'Moderate', color: '#2878c8', count: 0 },
-    { name: 'Weak', color: '#d18b16', count: 0 },
-    { name: 'Low', color: '#c34a53', count: 0 }
+    { name: 'Good', color: '#13845b', count: 0 },
+    { name: 'Poor', color: '#c34a53', count: 0 }
   ];
-  const bandIndex = score => score >= 80 ? 0 : score >= 60 ? 1 : score >= 40 ? 2 : 3;
+  const bandIndex = score => score >= 60 ? 0 : 1;
   for (const { match } of rows) bands[bandIndex(scoreOf(match))].count++;
   let chartPosition = 0;
   const chartSegments = bands.map(band => {
@@ -395,24 +388,6 @@ function renderMatches() {
   $('#matchList').innerHTML = rows.length ? `${distribution}${decisionSummary}<div class="riq-candidate-results">${cards}</div>` : `<p class="riq-empty">${state.matches.some(match => !jobId || match.jobId === jobId) ? 'No results match this filter.' : `No match results yet. ${state.candidates.some(candidate => candidate.hasCv) ? 'Upload a job description and match the saved CVs.' : 'No saved candidate CVs are available yet.'}`}</p>`;
   syncBulkActions();
 }
-function renderShortlist() {
-  const statuses = ['Shortlisted', 'Interview Scheduled', 'Interviewed', 'Selected', 'Offered', 'Joined'];
-  const q = $('#shortlistSearch') ? $('#shortlistSearch').value.trim().toLowerCase() : '';
-  const recruiter = $('#shortlistRecruiterFilter') ? $('#shortlistRecruiterFilter').value.trim().toLowerCase() : '';
-  const statusFilter = $('#shortlistStatusFilter') ? $('#shortlistStatusFilter').value : '';
-  const candidates = state.candidates.filter(candidate => {
-    if (!statuses.includes(candidate.status)) return false;
-    if (statusFilter && candidate.status !== statusFilter) return false;
-    if (recruiter && String(candidate.recruiter || '').trim().toLowerCase() !== recruiter) return false;
-    if (q && !`${candidate.name} ${candidate.email} ${candidate.phone}`.toLowerCase().includes(q)) return false;
-    return true;
-  });
-  const matchMap = new Map();
-  for (const match of state.matches) matchMap.set(match.candidateId, [...(matchMap.get(match.candidateId) || []), match]);
-  const rows = candidateRows(candidates, matchMap);
-  $('#shortlistList').innerHTML = rows.length ? `${bulkToolbar('candidates')}<table class="riq-table"><thead><tr><th><input type="checkbox" data-bulk-all="candidates" aria-label="Select all visible shortlisted candidates"></th><th>Candidate</th><th>Job match</th><th>Status</th><th>Recruiter</th><th>Follow-up</th><th>Actions</th></tr></thead><tbody>${rows.map(({ candidate, best }) => `<tr><td><input type="checkbox" data-bulk-select="candidates" data-id="${escapeHtml(candidate.id)}" aria-label="Select ${escapeHtml(candidate.name)}"></td><td><strong>${escapeHtml(candidate.name)}</strong><span class="candidate-email">${escapeHtml(candidate.email || '')} · ${escapeHtml(candidate.phone || '')}</span></td><td>${best ? `${best.total}% · ${escapeHtml(jobFor(best.jobId)?.title || 'Archived job')}` : 'Not matched'}</td><td>${escapeHtml(candidate.status)}</td><td>${escapeHtml(candidate.recruiter || 'Not assigned')}</td><td>${escapeHtml(candidate.followUpDate || '—')}</td><td><button class="action-button" type="button" data-edit-candidate="${escapeHtml(candidate.id)}">Update</button></td></tr>`).join('')}</tbody></table>` : '<p class="riq-empty">No candidates have recruiter statuses in the shortlist funnel.</p>';
-  syncBulkActions();
-}
 function renderAll() {
   updateRecruiterFilterOptions();
   renderJobs();
@@ -424,7 +399,6 @@ function renderAll() {
   else if (currentPage === 'uploads') renderProcessing();
   else if (currentPage === 'candidates') renderCandidates();
   else if (currentPage === 'matches') renderMatches();
-  else if (currentPage === 'shortlisted') renderShortlist();
 }
 async function refresh() {
   const view = currentPage;
@@ -770,21 +744,11 @@ function init() {
     try { await api(`/uploads/${encodeURIComponent(button.dataset.retry)}/retry`, { method: 'POST', body: '{}' }); await refresh(); }
     catch (error) { alert(error.message); }
   });
-  if ($('#shortlistStatusFilter')) {
-    $('#shortlistStatusFilter').innerHTML = `<option value="">All shortlist statuses</option>${['Shortlisted', 'Interview Scheduled', 'Interviewed', 'Selected', 'Offered', 'Joined'].map(s => `<option value="${s}">${s}</option>`).join('')}`;
-  }
   ['#candidateSearch', '#candidateLocation', '#candidateExperience', '#candidateDesignation', '#candidateSkill', '#candidateEducation', '#candidateMinimum', '#candidateMaximum', '#candidateStatusFilter', '#candidateRecruiterFilter'].forEach(selector => {
     const el = $(selector);
     if (el) {
       el.addEventListener('input', debounce(renderCandidates));
       el.addEventListener('change', renderCandidates);
-    }
-  });
-  ['#shortlistSearch', '#shortlistRecruiterFilter', '#shortlistStatusFilter'].forEach(selector => {
-    const el = $(selector);
-    if (el) {
-      el.addEventListener('input', debounce(renderShortlist));
-      el.addEventListener('change', renderShortlist);
     }
   });
   $('#candidateList').addEventListener('change', async event => {
@@ -908,7 +872,6 @@ function init() {
       alert(error.message);
     }
   });
-  $('#shortlistList').addEventListener('click', event => { const button = event.target.closest('[data-edit-candidate]'); if (button) openCandidateDialog(button.dataset.editCandidate); });
   $('#exportButton').addEventListener('click', () => {
     const jobId = $('#exportJob').value;
     const candidateId = $('#exportCandidate').value;

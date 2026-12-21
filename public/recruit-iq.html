@@ -68,7 +68,7 @@
     <button type="button" role="tab" aria-selected="false" data-page="uploads"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></svg><span>2. Add CVs</span></button>
     <button type="button" role="tab" aria-selected="false" data-page="candidates"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M17 5.5a3 3 0 0 1 0 5.8M18 14a4.5 4.5 0 0 1 3.5 4.4"/></svg><span>Candidate Database</span></button>
     <button type="button" role="tab" aria-selected="false" data-page="matches"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3ZM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z"/></svg><span>3. Select &amp; Match</span></button>
-    <button type="button" role="tab" aria-selected="false" data-page="shortlisted"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z"/></svg><span>Shortlisted Candidates</span></button>
+
     <button type="button" role="tab" aria-selected="false" data-page="reports"><svg class="tracker-tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V4m0 16h17M8 16v-4m4 4V7m4 9v-6m4 6V4"/></svg><span>Reports &amp; Settings</span></button>
   </nav>
   <footer class="tracker-sidebar-foot">
@@ -81,9 +81,8 @@
   <section class="page-heading"><div><div class="eyebrow"><span></span> CV MATCHING</div><h1>RecruitIQ</h1><p>Upload a job description and CVs to see each candidate's total match score.</p></div><div class="heading-actions"><button id="refreshButton" class="secondary-button" type="button">Refresh</button></div></section>
   <section class="riq-page" data-view="dashboard" hidden>
     <div id="metrics" class="riq-grid"></div>
-    <div class="candidate-panel"><div class="panel-heading"><div><h2>Candidate matching distribution</h2><p>Saved job-by-candidate matching reports.</p></div></div><div id="distribution" class="riq-chart"></div></div>
-    <div class="candidate-panel" style="margin-top:16px"><div class="panel-heading"><div><h2>Job-wise candidates</h2><p>Current totals and shortlist progress per opening.</p></div></div><div id="jobStats" class="table-wrap"></div></div>
-    <div class="candidate-panel" style="margin-top:16px"><div class="panel-heading"><div><h2>Recruitment funnel</h2><p>Recruiter-managed candidate statuses.</p></div></div><div id="funnel" class="riq-chart"></div></div>
+    <div class="candidate-panel"><div class="panel-heading"><div><h2>Match quality</h2><p>How the saved CVs scored against your job openings.</p></div></div><div id="distribution" class="riq-chart"></div></div>
+    <div class="candidate-panel" style="margin-top:16px"><div class="panel-heading"><div><h2>Job-wise CVs</h2><p>CVs matched per job opening.</p></div></div><div id="jobStats" class="table-wrap"></div></div>
   </section>
   <section class="riq-page" data-view="jobs">
     <div class="candidate-panel"><div class="panel-heading"><div><h2>1. Upload a job description</h2><p>Choose a JD file, or paste its text below.</p></div></div>
@@ -123,9 +122,6 @@
     </div>
     <div class="candidate-panel" style="margin-top:16px"><div class="panel-heading"><div><h2>Results</h2><p>Candidate match scores, highest first.</p></div></div><div id="compareResult"></div><div id="matchList" class="table-wrap"></div></div>
     <div class="riq-legacy-match-controls" aria-hidden="true"><select id="matchJobFilter"></select><select id="matchRecruiterFilter"><option value="">All recruiters</option></select><input id="matchSearch"><input id="matchMinimum" type="number"><button id="compareButton" type="button">Compare</button></div>
-  </section>
-  <section class="riq-page" data-view="shortlisted" hidden>
-    <div class="candidate-panel"><div class="panel-heading"><div><h2>Shortlisted candidates</h2><p>Includes recruiter statuses from Shortlisted through Joined.</p></div><div class="riq-toolbar"><input id="shortlistSearch" placeholder="Search candidate name..."><select id="shortlistRecruiterFilter"><option value="">All recruiters</option></select><select id="shortlistStatusFilter"><option value="">All shortlist statuses</option></select></div></div><div id="shortlistList" class="table-wrap"></div></div>
   </section>
   <section class="riq-page" data-view="reports" hidden>
     <div class="candidate-panel"><div class="panel-heading"><div><h2>Reports &amp; settings</h2><p>Export actual saved assessment records or print this page to PDF.</p></div><div class="riq-toolbar"><select id="exportJob"></select><select id="exportCandidate"></select><button id="exportButton" class="primary-button" type="button">Download Excel report</button><button id="printButton" class="secondary-button" type="button">Print / Save PDF</button></div></div>

@@ -63,11 +63,17 @@ const communicationSelectOptions = (selected = 'not_contacted', { includeBlank =
 };
 const isClientNotInterested = c => clientCommunicationStatus(c) === 'not_interested';
 const isClientInterested = c => !isClientNotInterested(c) && (clientCommunicationStatus(c) === 'interested' || c?.stage === 'replied' || c?.stage === 'onboarded');
-function communicationSummaryCard({ interested = 0, notInterested = 0, connectLater = 0, activeFilter = '', onSelect = 'filterCommunicationSummary' } = {}) {
+const isClientContacted = c => {
+  // Every progressed stage counts as contacted, including replied, onboarded,
+  // and said-no clients. New clients count when a communication was logged.
+  return (c?.stage || 'new') !== 'new' || clientCommunicationStatus(c) !== 'not_contacted';
+};
+function communicationSummaryCard({ contacted = 0, interested = 0, notInterested = 0, connectLater = 0, activeFilter = '', onSelect = 'filterCommunicationSummary' } = {}) {
   return `<section class="comm-summary-card" aria-label="Communication summary">
     <div class="comm-summary-head">
-      <div><strong>Communication Summary</strong><small>Interested, Not interested &amp; Connect later</small></div>
+      <div><strong>Communication Summary</strong><small>Contacted, Interested, Not interested &amp; Connect later</small></div>
       <div class="comm-summary-highlights">
+        <button type="button" class="comm-highlight contacted${activeFilter === 'contacted_group' ? ' is-active' : ''}" onclick="${onSelect}('contacted_group')"><span>Contacted</span><b>${Number(contacted || 0)}</b></button>
         <button type="button" class="comm-highlight interested${activeFilter === 'interested_group' ? ' is-active' : ''}" onclick="${onSelect}('interested_group')"><span>Interested</span><b>${Number(interested || 0)}</b></button>
         <button type="button" class="comm-highlight not-interested${activeFilter === 'not_interested_group' ? ' is-active' : ''}" onclick="${onSelect}('not_interested_group')"><span>Not interested</span><b>${Number(notInterested || 0)}</b></button>
         <button type="button" class="comm-highlight connect-later${activeFilter === 'connect_later' ? ' is-active' : ''}" onclick="${onSelect}('connect_later')"><span>Connect later</span><b>${Number(connectLater || 0)}</b></button>
@@ -362,6 +368,15 @@ document.addEventListener('keydown', event => {
 });
 
 let listLimit = 200; // rows drawn at once; "Show more" adds 200 (keeps big lists fast)
+const CLIENT_DATE_FILTER_KEY = 'righthead-crm-client-date-filter';
+let clientDateFilter = (() => {
+  try { return localStorage.getItem(CLIENT_DATE_FILTER_KEY) || ''; } catch (_) { return ''; }
+})();
+function setClientDateFilter(value) {
+  clientDateFilter = value || '';
+  try { localStorage.setItem(CLIENT_DATE_FILTER_KEY, clientDateFilter); } catch (_) {}
+  renderList();
+}
 const selectedClientIds = new Set();
 let renderedClientIds = [];
 let pendingClientFilters = null;
@@ -393,7 +408,7 @@ function applyDashboardCustomDate() {
   renderDashboard();
 }
 function openClientsWithFilter(filters = {}) {
-  pendingClientFilters = { stage: '', communication: '', dateAdded: '', ...filters };
+  pendingClientFilters = { stage: '', communication: '', ...filters };
   go('clients');
 }
 window.addEventListener('hashchange', () => {
@@ -455,7 +470,7 @@ async function renderDashboard() {
     <div class="stat green" onclick="go('onboarded')"><b>${d.stages.onboarded}</b><span>Onboarded</span></div>
     <div class="stat red" onclick="go('redzone')"><b>${d.stages.rejected}</b><span>Red zone (said no)</span></div>
   </div>
-  ${communicationSummaryCard({ interested: d.communicationSummary?.interested ?? 0, notInterested: d.communicationSummary?.notInterested ?? 0, connectLater: d.communicationSummary?.connectLater ?? 0 })}
+  ${communicationSummaryCard({ contacted: d.communicationSummary?.contacted ?? 0, interested: d.communicationSummary?.interested ?? 0, notInterested: d.communicationSummary?.notInterested ?? 0, connectLater: d.communicationSummary?.connectLater ?? 0 })}
   <div class="grid cols">
     <div class="panel"><h3>Communication Status <a onclick="openClientsWithFilter({dateAdded:'${dateFilterParam}'})">view all</a></h3>
       ${Object.keys(COMMUNICATION).map(k => { const count = Number(d.communication?.[k] || 0); return `<div class="bar clickable" onclick="openClientsWithFilter({communication:'${k}'${dateFilterParam ? `,dateAdded:'${dateFilterParam}'` : ''}})"><label>${COMMUNICATION[k]}</label><div class="track"><div class="fill" style="width:${count / maxCommunication * 100}%"></div></div><b>${count}</b></div>`; }).join('')}
@@ -499,16 +514,22 @@ function renderList() {
   const stage = presetFilters ? presetFilters.stage : selected('stageF');
   const communication = presetFilters ? presetFilters.communication : selected('communicationF');
   const emailShared = selected('emailSharedF'), credentialsShared = selected('credentialsSharedF'), followUp = selected('followUpF');
-  const dateAdded = presetFilters ? (presetFilters.dateAdded || '') : selected('dateAddedF');
+  const hasPresetDate = presetFilters && Object.hasOwn(presetFilters, 'dateAdded');
+  if (hasPresetDate) {
+    clientDateFilter = presetFilters.dateAdded || '';
+    try { localStorage.setItem(CLIENT_DATE_FILTER_KEY, clientDateFilter); } catch (_) {}
+  }
+  const dateAdded = hasPresetDate ? clientDateFilter : (selected('dateAddedF') || clientDateFilter);
   const stageFilter = isClientList ? `<div class="client-filter-row"><select id="stageF" aria-label="Filter by stage" onchange="renderList()"><option value="">All stages</option>${Object.keys(STAGES).map(k => `<option value="${k}" ${stage === k ? 'selected' : ''}>${STAGES[k]}</option>`).join('')}</select>
-    <select id="communicationF" aria-label="Filter by communication status" onchange="renderList()"><option value="">All communication</option><option value="interested_group" ${communication === 'interested_group' ? 'selected' : ''}>Interested (All)</option><option value="not_interested_group" ${communication === 'not_interested_group' ? 'selected' : ''}>Not interested</option>${Object.keys(COMMUNICATION).map(k => `<option value="${k}" ${communication === k ? 'selected' : ''}>${COMMUNICATION[k]}</option>`).join('')}</select>
+    <select id="communicationF" aria-label="Filter by communication status" onchange="renderList()"><option value="">All communication</option><option value="contacted_group" ${communication === 'contacted_group' ? 'selected' : ''}>Contacted (All)</option><option value="interested_group" ${communication === 'interested_group' ? 'selected' : ''}>Interested (All)</option><option value="not_interested_group" ${communication === 'not_interested_group' ? 'selected' : ''}>Not interested</option>${Object.keys(COMMUNICATION).map(k => `<option value="${k}" ${communication === k ? 'selected' : ''}>${COMMUNICATION[k]}</option>`).join('')}</select>
     <select id="emailSharedF" aria-label="Filter by email shared" onchange="renderList()"><option value="">Email shared: any</option><option value="true" ${emailShared === 'true' ? 'selected' : ''}>Email shared: yes</option><option value="false" ${emailShared === 'false' ? 'selected' : ''}>Email shared: no</option></select>
     <select id="credentialsSharedF" aria-label="Filter by credentials shared" onchange="renderList()"><option value="">Credentials: any</option><option value="true" ${credentialsShared === 'true' ? 'selected' : ''}>Credentials: yes</option><option value="false" ${credentialsShared === 'false' ? 'selected' : ''}>Credentials: no</option></select>
     <select id="followUpF" aria-label="Filter by follow-up" onchange="renderList()"><option value="">Follow-up: any</option><option value="set" ${followUp === 'set' ? 'selected' : ''}>Follow-up set</option><option value="none" ${followUp === 'none' ? 'selected' : ''}>No follow-up</option><option value="overdue" ${followUp === 'overdue' ? 'selected' : ''}>Overdue</option><option value="today" ${followUp === 'today' ? 'selected' : ''}>Due today</option></select>
-    <label class="client-date-filter">Date Added<input id="dateAddedF" type="date" aria-label="Date added" value="${esc(dateAdded)}" onchange="renderList()"></label>
+    <label class="client-date-filter">Date Added<input id="dateAddedF" type="date" aria-label="Date added" value="${esc(dateAdded)}" onchange="setClientDateFilter(this.value)"></label>
     <button class="btn small" type="button" onclick="clearClientFilters()">Clear filters</button></div>` : '';
   if (stage) rows = rows.filter(c => (Object.hasOwn(STAGES, c.stage) ? c.stage : 'new') === stage);
-  if (communication === 'interested_group') rows = rows.filter(isClientInterested);
+  if (communication === 'contacted_group') rows = rows.filter(isClientContacted);
+  else if (communication === 'interested_group') rows = rows.filter(isClientInterested);
   else if (communication === 'not_interested_group') rows = rows.filter(isClientNotInterested);
   else if (communication) rows = rows.filter(c => clientCommunicationStatus(c) === communication);
   if (emailShared) rows = rows.filter(c => Boolean(c.emailShared) === (emailShared === 'true'));
@@ -526,6 +547,7 @@ function renderList() {
   renderedClientIds = rows.map(client => client.id);
   const clientHeader = (index, title, content = title) => `<th>${content}<button type="button" class="client-column-resizer" data-resize-client-column="${index}" aria-label="Resize ${title} column" title="Drag to resize · use arrow keys"></button></th>`;
   const listCommSummary = page === 'clients' ? communicationSummaryCard({
+    contacted: clients.filter(isClientContacted).length,
     interested: clients.filter(isClientInterested).length,
     notInterested: clients.filter(isClientNotInterested).length,
     connectLater: clients.filter(c => clientCommunicationStatus(c) === 'connect_later').length,
@@ -548,6 +570,7 @@ function renderList() {
     <label class="bulk-field bulk-notes">Notes<textarea id="bulkNotes" maxlength="6000" rows="2" placeholder="Leave blank to keep"></textarea></label>
     <label class="bulk-clear"><input id="bulkClearNotes" type="checkbox"> Clear notes</label>
     <div class="bulk-actions">
+      <button class="btn primary" id="bulkSendMailButton" onclick="openBulkSendMailModal()" style="background:#2563eb;border-color:#2563eb" hidden><b>&#9993; Send mail to ${selectedClientIds.size} selected client(s)</b></button>
       <button class="btn primary" id="bulkApplyButton" onclick="applyBulkClientStatus()">Apply to selected</button>
       <button class="btn danger" id="bulkDeleteClientsButton" onclick="deleteSelectedClients()">Delete selected</button>
       <button class="btn" onclick="clearClientSelection()">Clear selection</button>
@@ -584,6 +607,7 @@ function renderList() {
   else if (scrollBefore) window.scrollTo(0, scrollBefore);
 }
 function clearClientFilters() {
+  setClientDateFilter('');
   ['stageF', 'communicationF', 'emailSharedF', 'credentialsSharedF', 'followUpF', 'dateAddedF'].forEach(id => { const input = $(`#${id}`); if (input) input.value = ''; });
   renderList();
 }
@@ -592,6 +616,11 @@ function updateClientSelectionUI() {
   if (!toolbar) return;
   toolbar.hidden = selectedClientIds.size === 0;
   $('#bulkSelectedCount').textContent = `${selectedClientIds.size} selected`;
+  const sendMailButton = $('#bulkSendMailButton');
+  if (sendMailButton) {
+    sendMailButton.hidden = selectedClientIds.size === 0;
+    sendMailButton.innerHTML = `<b>&#9993; Send mail to ${selectedClientIds.size} selected client(s)</b>`;
+  }
   const visibleSelected = renderedClientIds.filter(id => selectedClientIds.has(id)).length;
   const selectVisible = $('#selectVisibleClients');
   if (selectVisible) {
@@ -729,6 +758,44 @@ function historyValue(value) {
 function historyEventName(type) {
   return ({ created: 'Record added', record: 'Record updated', deleted: 'Record deleted', stage: 'Stage changed', call: 'Call status', reply: 'Client reply', mail: 'Email', note: 'Note', task: 'Task', whatsapp: 'WhatsApp', linkedin: 'LinkedIn' })[type] || type;
 }
+
+// Format a single client activity for the per-client activity timeline.
+// Shows which mail/reminder was sent to which client, with email address, subject, delivery status, etc.
+function formatClientActivity(a) {
+  const time = a.at ? new Date(a.at).toLocaleString([], { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const sequenceReminder = (a.note || '').match(/sequence follow-up after (\d+) days/i);
+  const reminderNumber = a.followUpNumber || Number((a.note || '').match(/follow-up #(\d+)/i)?.[1]) || 0;
+  const mailType = a.type === 'mail'
+    ? (reminderNumber ? `Reminder #${reminderNumber}` : sequenceReminder ? `Sequence reminder (${sequenceReminder[1]} days)` : 'Initial email')
+    : '';
+  const label = a.type === 'mail' && /^Mass mail to /i.test(a.note || '')
+    ? `Mass mailing · ${mailType}`
+    : mailType || historyEventName(a.type);
+  const status = a.deliveryStatus ? ` <span style="color:var(--muted);font-size:11px">· ${esc(a.deliveryStatus)}</span>` : '';
+  const followUp = a.isFollowUp && a.followUpNumber ? ` <span style="color:var(--muted);font-size:11px">· Follow-up #${a.followUpNumber}</span>` : '';
+  let detail = esc(a.note || '');
+  if (a.type === 'mail' && a.emailAddress) {
+    detail = `<span style="color:var(--muted);font-size:11px">To: ${esc(a.emailAddress)}</span><br>${detail}`;
+  }
+  if (a.type === 'mail' && a.emailSubject && !a.note?.includes(a.emailSubject)) {
+    detail = `<div style="font-size:11px;color:var(--muted);margin-bottom:2px">Subject: ${esc(a.emailSubject)}</div>${detail}`;
+  }
+  if (a.type === 'mail') {
+    detail += `<details class="client-email-content"><summary>View sent message</summary><div>${a.emailBody ? esc(a.emailBody) : 'Message content was not saved for this older email.'}</div></details>`;
+  }
+  const changes = a.details?.changes || [];
+  if (changes.length) {
+    detail += `<div style="margin-top:4px">${changes.map(change => {
+      const before = historyValue(change.before);
+      const after = historyValue(change.after);
+      return `<div><b>${esc(change.label || change.field)}:</b> ${esc(before)} <span aria-hidden="true">&rarr;</span> ${esc(after)}</div>`;
+    }).join('')}</div>`;
+  }
+  return `<div class="client-activity-entry">
+    <div class="client-activity-meta"><small>${time}</small><span class="badge">${esc(label)}${status}${followUp}</span></div>
+    <div class="client-activity-detail">${detail}</div>
+  </div>`;
+}
 async function renderHistory() {
   const query = $('#search').value.trim();
   const result = await api(`/history?limit=${historyLimit}&type=${encodeURIComponent(historyType)}&q=${encodeURIComponent(query)}`);
@@ -805,11 +872,14 @@ async function openClient(id) {
     <button class="btn primary" onclick="saveClient('${id || ''}')">Save</button>
   </div>
   ${id ? clientAiPanel(id) + await clientExtras(id) : ''}
-  ${id ? `<div class="timeline"><b>Log activity / client reply</b>
+  ${id ? `<div class="timeline"><b>Complete client activity history</b>
+    <div class="note" style="margin:8px 0">${c.followUp ? `Next scheduled reminder: ${esc(new Date(c.followUp).toLocaleString([], { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }))}` : 'No reminder is currently scheduled.'}</div>
+    <div style="color:var(--muted);font-size:12px;margin:6px 0 10px">Sent emails and follow-ups, replies, notes, calls, and client record changes appear below, newest first.</div>
+    <div style="margin:10px 0"><b>Log activity / client reply</b></div>
     <div style="display:flex;gap:8px;margin:10px 0"><input id="a_note" style="flex:1" placeholder="Type note or paste the client's message...">
     <button class="btn small" onclick="addAct('${id}','note')">Add note</button>
     <button class="btn small primary" onclick="addAct('${id}','reply')">Client replied</button></div>
-    ${acts.map(a => `<div><small>${fmt(a.at)} · ${a.type}${a.deliveryStatus ? ` · ${esc(a.deliveryStatus)}` : ''}</small><br>${esc(a.note)}</div>`).join('') || '<div class="empty">No activity yet.</div>'}</div>` : ''}`;
+    ${acts.map(a => formatClientActivity(a)).join('') || '<div class="empty">No activity yet.</div>'}</div>` : ''}`;
   $('#modal').classList.remove('hidden');
 }
 function closeModal() { $('#modal').classList.add('hidden'); }
@@ -1320,6 +1390,168 @@ async function sendMail() {
     toast(e.message);
   } finally {
     if (button) button.disabled = false;
+  }
+}
+
+// ---------- bulk send mail to selected clients ----------
+
+async function openBulkSendMailModal() {
+  const ids = [...selectedClientIds];
+  if (!ids.length) return toast('Select at least one client first');
+
+  // Build recipient list from selected clients (primary email only)
+  const recipients = [];
+  let missingEmail = 0;
+  for (const id of ids) {
+    const c = clients.find(x => x.id === id);
+    if (!c) continue;
+    const addresses = clientEmailAddresses(c);
+    if (!addresses.length) { missingEmail++; continue; }
+    recipients.push({ clientId: c.id, name: c.name, email: addresses[0], company: c.company });
+  }
+  if (!recipients.length) return toast('None of the selected clients have an email address');
+  if (missingEmail) toast(`${missingEmail} selected client(s) have no email address and were skipped`);
+
+  // Load templates if not loaded yet
+  if (!mailTpls || !mailTpls.length) {
+    try { mailTpls = await api('/templates'); } catch { mailTpls = []; }
+  }
+
+  const recipientRows = recipients.map(r =>
+    `<label class="bulk-mail-recipient">
+      <input type="checkbox" checked disabled>
+      <span class="bulk-mail-recipient-name"><b>${esc(r.name)}</b>${r.company ? `<small>${esc(r.company)}</small>` : ''}</span>
+      <span class="bulk-mail-recipient-email">${esc(r.email)}</span>
+    </label>`
+  ).join('');
+
+  $('#modalBox').innerHTML = `
+  <div class="bulk-mail-modal">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+    <h2 style="margin:0">&#9993; Send Mail to ${recipients.length} Selected Client(s)</h2>
+    <button class="btn small" onclick="closeModal()" title="Close" style="border:0;background:transparent;font-size:22px;cursor:pointer;color:var(--muted);padding:0 6px;line-height:1">&times;</button>
+  </div>
+  <div style="background:var(--grey-bg,#f8fafc);border:1px solid var(--border,#e2e8f0);padding:10px 14px;border-radius:var(--radius,8px);margin-bottom:14px;font-size:13px;display:flex;gap:16px;flex-wrap:wrap">
+    <div><b>Recipients:</b> ${recipients.length} email address(es) — each gets a separate email (no shared recipient list)</div>
+  </div>
+  <div class="form" style="display:block">
+    <div style="margin:8px 0"><b>Recipient email addresses:</b></div>
+    <div class="bulk-mail-recipient-list">${recipientRows}</div>
+    <div style="margin-bottom:12px">
+      <label>Choose a Template (optional)</label>
+      <select id="bsm_tpl" onchange="applyTemplateToBulkMail(this.value)" style="width:100%">
+        <option value="">- none (start from scratch) -</option>
+        ${(mailTpls || []).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}
+      </select>
+    </div>
+    <div style="margin-bottom:12px">
+      <label>Subject *</label>
+      <input id="bsm_subject" style="width:100%" placeholder="e.g. Follow-up from Right Head regarding..." oninput="this.dataset.edited='true'">
+    </div>
+    <div style="margin-bottom:12px">
+      <label>Message * (supports {{Client Name}}, {{Company Name}}, {{Contact Person}}, {{name}}, {{company}}, {{email}}, {{phone}})</label>
+      <textarea id="bsm_body" style="width:100%;min-height:170px" placeholder="Hi {{Client Name}},&#10;&#10;..."></textarea>
+      ${typeof aiWriterBox === 'function' ? aiWriterBox('bsm_subject', 'bsm_body') : ''}
+    </div>
+    <div style="margin-bottom:12px">
+      <label>Attachments (optional)</label>
+      <input id="bsm_files" type="file" multiple style="width:100%">
+      <small id="bsm_files_note" style="color:var(--muted);font-size:11px">No file chosen.</small>
+    </div>
+  </div>
+  <div id="bsm_progress" class="empty" style="display:none;margin-bottom:12px"></div>
+  <div class="actions">
+    <button class="btn" onclick="closeModal()">Cancel</button>
+    <button id="bsm_sendBtn" class="btn primary" onclick="sendBulkMail(${JSON.stringify(recipients.map(r => ({ clientId: r.clientId, email: r.email })))})">Send Mail to ${recipients.length}</button>
+  </div>
+  </div>`;
+  const fileInput = $('#bsm_files'), fileNote = $('#bsm_files_note');
+  if (fileInput && fileNote) {
+    fileInput.addEventListener('change', () => {
+      const files = fileInput.files || [];
+      fileNote.textContent = files.length ? `${files.length} file(s): ${[...files].map(f => f.name).join(', ')}` : 'No file chosen.';
+    });
+  }
+  $('#modal').classList.remove('hidden');
+}
+
+function applyTemplateToBulkMail(tplId) {
+  const t = (mailTpls || []).find(x => x.id === tplId);
+  if (!t) return;
+  const sub = $('#bsm_subject'), body = $('#bsm_body');
+  if ((sub.value || body.value) && !confirm('Replace current subject and message with this template?')) return;
+  sub.value = t.subject;
+  body.value = t.body;
+}
+
+function filesToAttachments() {
+  const input = $('#bsm_files');
+  if (!input || !input.files || !input.files.length) return [];
+  const files = [...input.files];
+  return files.map(file => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const comma = result.indexOf(',');
+      const data = comma >= 0 ? result.slice(comma + 1) : result;
+      resolve({ filename: file.name, contentType: file.type || 'application/octet-stream', data });
+    };
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.readAsDataURL(file);
+  }));
+}
+
+async function sendBulkMail(recipientsArg) {
+  const subject = $('#bsm_subject').value.trim();
+  const body = $('#bsm_body').value.trim();
+  if (!subject || !body) return toast('Subject and message are required');
+
+  const btn = $('#bsm_sendBtn');
+  const progress = $('#bsm_progress');
+  const total = recipientsArg.length;
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+  if (progress) { progress.style.display = ''; progress.innerHTML = `Sending to ${total} client(s)...`; }
+
+  try {
+    const attachments = await filesToAttachments();
+    const r = await api('/mail/send', 'POST', {
+      audience: 'selected',
+      recipients: recipientsArg,
+      subject,
+      body,
+      replyToLast: false,
+      ...(attachments.length ? { attachments } : {})
+    });
+    if (r.error) { if (progress) progress.style.display = 'none'; return toast('Failed: ' + r.error); }
+
+    const results = r.results || [];
+    const sentCount = results.filter(x => x.status === 'sent').length;
+    const failedCount = results.filter(x => x.status === 'failed').length;
+    const skippedCount = results.filter(x => x.status === 'skipped').length;
+    const html = `<b>Done:</b> ${sentCount} sent · ${failedCount} failed · ${skippedCount} skipped${r.simulated ? ' (simulated mode)' : ''}
+      ${failedCount ? `<div style="margin-top:8px"><b>${failedCount} failed:</b></div>
+        <div style="max-height:220px;overflow:auto;font-size:12px">${results.filter(x => x.status === 'failed').map(x => `<div>${esc(x.email)}${x.reason ? ' — ' + esc(x.reason) : ''}</div>`).join('')}</div>` : ''}`;
+    if (progress) progress.innerHTML = html;
+    if (failedCount) {
+      const retryBtn = document.createElement('button');
+      retryBtn.className = 'btn small';
+      retryBtn.textContent = 'Retry failed only';
+      retryBtn.onclick = () => {
+        const failed = results.filter(x => x.status === 'failed');
+        progress.style.display = 'none';
+        sendBulkMail(failed);
+      };
+      progress.appendChild(retryBtn);
+    } else {
+      toast(`Done: ${r.sent}/${r.total} ${r.simulated ? 'simulated' : 'sent'}${r.failed ? ', ' + r.failed + ' failed' : ''}${r.skipped ? ', ' + r.skipped + ' skipped' : ''}`);
+      closeModal();
+      await refresh(); render(); renderNav();
+    }
+  } catch (e) {
+    if (progress) progress.style.display = 'none';
+    toast(e.message || 'Unknown error');
+  } finally {
+    if (btn && !btn.disabled) btn.disabled = false;
   }
 }
 

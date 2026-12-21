@@ -892,10 +892,39 @@ app.get('/api/backup', asyncRoute(async (req, res) => {
   }
 }));
 
+function assignTaReferenceCodes(db) {
+  let changed = false;
+  for (const [collection, prefix] of [['taRecruiters', 'RH-R'], ['candidates', 'RH-C']]) {
+    const records = Array.isArray(db[collection]) ? db[collection] : (db[collection] = []);
+    const used = new Set();
+    let sequence = 0;
+    for (const record of records) {
+      const code = String(record.referenceCode || '');
+      const match = code.match(new RegExp(`^${prefix}(\\d+)$`));
+      if (match && !used.has(code)) {
+        used.add(code);
+        sequence = Math.max(sequence, Number(match[1]) || 0);
+      } else if (code) {
+        record.referenceCode = '';
+        changed = true;
+      }
+    }
+    for (const record of records) {
+      if (record.referenceCode) continue;
+      let code;
+      do { sequence++; code = `${prefix}${String(sequence).padStart(4, '0')}`; } while (used.has(code));
+      record.referenceCode = code;
+      used.add(code);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 app.get('/api/candidates', asyncRoute(async (req, res) => {
   const db = await loadFresh(['candidates', 'taRecruiters']), candidates = db.candidates;
   const account = recruiterOnly(req, res, db); if (account === false) return;
-  let migrated = false;
+  let migrated = assignTaReferenceCodes(db);
   for (const candidate of candidates) {
     if (LEGACY_CANDIDATE_STAGES[candidate.stage]) { candidate.stage = LEGACY_CANDIDATE_STAGES[candidate.stage]; migrated = true; }
     for (const event of candidate.statusHistory || []) if (LEGACY_CANDIDATE_STAGES[event.stage]) { event.stage = LEGACY_CANDIDATE_STAGES[event.stage]; migrated = true; }
@@ -928,6 +957,20 @@ app.post('/api/candidates', asyncRoute(async (req, res) => {
   const account = recruiterOnly(req, res, db); if (account === false) return;
   const result = cleanCandidateInput(account ? { ...req.body, recruiter: account.name } : req.body);
   if (result.error) return res.status(400).json({ error: result.error });
+  const codesAssigned = assignTaReferenceCodes(db);
+  const incomingEmail = String(result.clean.email || '').trim().toLocaleLowerCase();
+  const incomingPhone = String(result.clean.phone || '').replace(/\D/g, '').slice(-10);
+  const normalizeCandidateText = value => String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+  const duplicate = db.candidates.find(item =>
+    (incomingEmail && String(item.email || '').trim().toLocaleLowerCase() === incomingEmail) ||
+    (incomingPhone.length >= 10 && String(item.phone || '').replace(/\D/g, '').slice(-10) === incomingPhone) ||
+    (!incomingEmail && incomingPhone.length < 10 && !item.email && String(item.phone || '').replace(/\D/g, '').length < 10 &&
+      normalizeCandidateText(item.name) === normalizeCandidateText(result.clean.name) && normalizeCandidateText(item.role) === normalizeCandidateText(result.clean.role))
+  );
+  if (duplicate) {
+    if (codesAssigned) { save(db); await flush(database); }
+    return res.status(409).json({ error: `This candidate already exists as ${duplicate.referenceCode || duplicate.name}. Open that record to update their details.` });
+  }
   if (account) (result.clean.interviews || []).forEach(interview => { interview.recruiter = account.name; });
   const candidate = {
     id: uid(),
@@ -939,6 +982,7 @@ app.post('/api/candidates', asyncRoute(async (req, res) => {
     statusHistory: [{ stage: result.clean.stage || 'Screening', at: now(), ...(result.clean.recruiter ? { recruiter: result.clean.recruiter } : {}), ...(result.clean.company ? { company: result.clean.company } : {}) }]
   };
   db.candidates.push(candidate);
+  assignTaReferenceCodes(db);
   save(db);
   await flush(database);
   res.json(candidate);
@@ -946,6 +990,7 @@ app.post('/api/candidates', asyncRoute(async (req, res) => {
 
 app.post('/api/candidates/import', asyncRoute(async (req, res) => {
   const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
+  let referenceCodesAdded = assignTaReferenceCodes(db);
   const rows = req.body?.rows;
   if (!Array.isArray(rows) || rows.length > 5000) return res.status(400).json({ error: 'Import between 1 and 5000 previewed rows at a time.' });
   const result = { rows: rows.length, candidatesCreated: 0, interviewsAdded: 0, duplicatesSkipped: 0, duplicateDetailsMerged: 0, invalidSkipped: 0 };
@@ -1033,7 +1078,8 @@ app.post('/api/candidates/import', asyncRoute(async (req, res) => {
     record.updatedAt = now();
     result.interviewsAdded++;
   }
-  if (result.candidatesCreated || result.interviewsAdded || result.duplicateDetailsMerged) { save(db); await flush(database); }
+  referenceCodesAdded = assignTaReferenceCodes(db) || referenceCodesAdded;
+  if (result.candidatesCreated || result.interviewsAdded || result.duplicateDetailsMerged || referenceCodesAdded) { save(db); await flush(database); }
   res.json(result);
 }));
 
@@ -1230,8 +1276,12 @@ function validWeekStart(value) { return /^\d{4}-\d{2}-\d{2}$/.test(String(value 
 app.get('/api/ta-recruiters', asyncRoute(async (req, res) => {
   const db = await loadFresh(['taRecruiters', 'candidates', 'taCvShares', 'weeklyReports']);
   db.taRecruiters ||= [];
+  let changed = assignTaReferenceCodes(db);
   const signedInRecruiter = recruiterAccount(db, req);
-  if (signedInRecruiter) return res.json([{ id: signedInRecruiter.id, name: signedInRecruiter.name, email: signedInRecruiter.email || '' }]);
+  if (signedInRecruiter) {
+    if (changed) { save(db); await flush(database); }
+    return res.json([{ id: signedInRecruiter.id, referenceCode: signedInRecruiter.referenceCode, name: signedInRecruiter.name, email: signedInRecruiter.email || '' }]);
+  }
   const nonNames = new Set(['confirmed', 'awaiting confirmation', 'to be aligned', 'selected', 'rejected', 'shortlisted', 'interview', 'screening', 'offer', 'joining', 'joined', 'on hold', 'not selected']);
   const isRecruiterName = value => {
     const name = String(value || '').trim().replace(/\s+/g, ' ');
@@ -1244,11 +1294,11 @@ app.get('/api/ta-recruiters', asyncRoute(async (req, res) => {
     ...db.weeklyReports.map(report => report.recruiter)
   ].map(value => String(value || '').trim().replace(/\s+/g, ' ')).filter(isRecruiterName);
   const existing = new Map(db.taRecruiters.map(row => [String(row.name || '').trim().toLocaleLowerCase(), row]));
-  let changed = false;
   for (const name of names) {
     const key = name.toLocaleLowerCase();
     if (!existing.has(key)) { const record = { id: uid(), name, createdAt: now() }; db.taRecruiters.push(record); existing.set(key, record); changed = true; }
   }
+  changed = assignTaReferenceCodes(db) || changed;
   const filtered = db.taRecruiters.filter(row => isRecruiterName(row.name));
   if (changed) { save(db); await flush(database); }
   res.json(filtered.slice().sort((a, b) => a.name.localeCompare(b.name)).map(({ passwordHash, passwordSalt, ...person }) => person));
@@ -1261,8 +1311,9 @@ app.post('/api/ta-recruiters', asyncRoute(async (req, res) => {
   let record = db.taRecruiters.find(row => String(row.name || '').trim().toLocaleLowerCase() === name.toLocaleLowerCase());
   if (!record) {
     record = { id: uid(), name, createdAt: now() };
-    db.taRecruiters.push(record); save(db); await flush(database);
+    db.taRecruiters.push(record);
   }
+  if (assignTaReferenceCodes(db)) { save(db); await flush(database); }
   const { passwordHash, passwordSalt, ...safeRecord } = record;
   res.status(200).json(safeRecord);
 }));
@@ -2468,6 +2519,12 @@ app.get('/api/dashboard', (req, res) => {
   const communication = {};
   COMMUNICATION_BUCKETS.forEach(k => { communication[k] = cs.filter(c => communicationStatusOf(c) === k).length; });
   const communicationSummary = {
+    contacted: cs.filter(client => {
+      // All progressed pipeline stages count as contacted, including replied,
+      // onboarded and said-no clients. New clients count once touched.
+      const bucket = communicationStatusOf(client);
+      return (client.stage || 'new') !== 'new' || bucket !== 'not_contacted';
+    }).length,
     interested: cs.filter(isCommunicationInterested).length,
     notInterested: cs.filter(isCommunicationNotInterested).length,
     connectLater: communication.connect_later
@@ -2735,9 +2792,29 @@ app.post('/api/webhooks/whatsapp', (req, res) => {
 });
 
  // ---------- mass mailing ----------
+function normalizeAttachments(attachments) {
+  if (!Array.isArray(attachments)) return [];
+  return attachments.map(att => {
+    if (!att || typeof att !== 'object') return null;
+    const data = typeof att.data === 'string' ? att.data : '';
+    if (!data) return null;
+    return {
+      filename: String(att.filename || 'attachment'),
+      contentType: String(att.contentType || att.content_type || 'application/octet-stream'),
+      data
+    };
+  }).filter(Boolean).slice(0, 10);
+}
+
 const fill = (t, c) =>
-  String(t).replace(/{{\s*(name|company|email|phone)\s*}}/gi,
-    (_, k) => c[k.toLowerCase()] || '');
+  String(t).replace(/{{\s*(name|company|email|phone|client\s*name|company\s*name|contact\s*person)\s*}}/gi,
+    (_, k) => {
+      const key = String(k).toLowerCase().replace(/\s+/g, ' ');
+      if (key === 'client name') return c.name || '';
+      if (key === 'company name') return c.company || '';
+      if (key === 'contact person') return c.name || '';
+      return c[key] || '';
+    });
 
 const esc = s =>
   String(s).replace(/[&<>]/g, m => ({
@@ -3068,7 +3145,7 @@ async function sendSharedEmailNotification(db, client, type) {
   }
 }
 
-async function sendWithGmail({ to, subject, text, html, replyTo = '', threading = {} }) {
+async function sendWithGmail({ to, subject, text, html, replyTo = '', threading = {}, attachments = [] }) {
   const clientId = (process.env.GMAIL_CLIENT_ID || '').trim();
   const clientSecret = (process.env.GMAIL_CLIENT_SECRET || '').trim();
   const refreshToken = (process.env.GMAIL_REFRESH_TOKEN || '').trim();
@@ -3123,6 +3200,15 @@ async function sendWithGmail({ to, subject, text, html, replyTo = '', threading 
     '',
     html,
     '',
+    ...(attachments.length ? attachments.map(att => [
+      `--${boundary}`,
+      `Content-Type: ${att.contentType || 'application/octet-stream'}; name="${att.filename.replace(/"/g, '_')}"`,
+      `Content-Transfer-Encoding: base64`,
+      `Content-Disposition: attachment; filename="${att.filename.replace(/"/g, '_')}"`,
+      '',
+      Buffer.from(att.data || '').toString('base64'),
+      ''
+    ]) : []),
     `--${boundary}--`
   ].join('\r\n');
 
@@ -3152,7 +3238,7 @@ async function sendWithGmail({ to, subject, text, html, replyTo = '', threading 
   return { ...sendData, rfcMessageId: messageId };
 }
 
-async function sendWithResend({ to, subject, text, html, replyTo = '', threading = {} }) {
+async function sendWithResend({ to, subject, text, html, replyTo = '', threading = {}, attachments = [] }) {
   const apiKey = (process.env.RESEND_API_KEY || '').trim();
   const from = (process.env.RESEND_FROM || '').trim() || 'onboarding@resend.dev';
   const sandboxTo = (process.env.RESEND_SANDBOX_REDIRECT_TO || '').trim();
@@ -3182,10 +3268,17 @@ async function sendWithResend({ to, subject, text, html, replyTo = '', threading
       from,
       to: finalTo,
       ...(replyTo ? { reply_to: replyTo } : {}),
-      subject: finalSubject,
-      text: finalText,
-      html: finalHtml,
-      headers: {
+        subject: finalSubject,
+        text: finalText,
+        html: finalHtml,
+        ...(attachments.length ? {
+          attachments: attachments.map(att => ({
+            filename: att.filename,
+            content: att.data,
+            ...(att.contentType ? { content_type: att.contentType } : {})
+          }))
+        } : {}),
+        headers: {
         'Message-ID': threading.messageId,
         ...(threading.inReplyTo ? { 'In-Reply-To': threading.inReplyTo } : {}),
         ...(threading.references?.length ? { References: threading.references.join(' ') } : {})
@@ -3301,12 +3394,13 @@ function makeMailThreading(context, messageId, shouldReply = true) {
     ...(replyContext.gmailThreadId ? { gmailThreadId: replyContext.gmailThreadId } : {})
   };
 }
-function mailActivityFields({ email, subject, context, replyToLast, threading, delivery }) {
+function mailActivityFields({ email, subject, body = '', context, replyToLast, threading, delivery }) {
   const isFollowUp = replyToLast && context.hasHistory;
   const threadSubject = isFollowUp ? context.threadSubject : subject;
   return {
     emailAddress: email,
     emailSubject: subject,
+    emailBody: String(body || '').slice(0, 20000),
     threadSubject,
     threadKey: isFollowUp && context.threadKey ? context.threadKey : threading.messageId,
     followUpNumber: isFollowUp ? context.nextFollowUpNumber : 0,
@@ -3436,7 +3530,7 @@ async function runSequenceScheduler() {
             } else delivery = await sendWithResend({ to: destination, subject, text: body, html, threading });
           }
           const mailFields = mailActivityFields({
-            email: destination, subject, context: threadContext, replyToLast,
+            email: destination, subject, body, context: threadContext, replyToLast,
             threading, delivery
           });
           const db = load(), c = db.clients.find(x => x.id === client.id), saved = db.campaigns.find(x => x.id === candidate.id);
@@ -3603,13 +3697,12 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
   const resendConfigured = Boolean((process.env.RESEND_API_KEY || '').trim());
   const configured = useGmail || smtpConfigured || resendConfigured;
   let delivery = null;
+  const personalizedBody = fill(body, { ...c, email });
 
   if (configured) {
     try {
       const mailClient = { ...c, email };
       const personalizedSubject = isFollowUp ? cleanThreadSubject : fill(cleanSubject, mailClient);
-      const personalizedBody = fill(body, mailClient);
-
       if (useGmail) {
         // Best option: Gmail API (free, HTTPS, sends from contact@righthead.in)
         delivery = await sendWithGmail({
@@ -3656,7 +3749,7 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
 
   const personalizedSubject = isFollowUp ? cleanThreadSubject : fill(cleanSubject, { ...c, email });
   const mailFields = mailActivityFields({
-    email, subject: personalizedSubject, context: threadContext, replyToLast,
+    email, subject: personalizedSubject, body: personalizedBody, context: threadContext, replyToLast,
     threading, delivery
   });
   const activity = {
@@ -3707,6 +3800,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
   } = request;
   const stageMessages = request.stageMessages;
   const followUpMessages = request.followUpMessages;
+  const attachments = normalizeAttachments(request.attachments);
   const useNumberedFollowUpMessages = followUpMessages !== undefined;
   const useStageMessages = key === 'due_followups' && stageMessages !== undefined;
   const validStages = STAGES.filter(stage => !['onboarded', 'rejected'].includes(stage));
@@ -3827,6 +3921,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
     let failed = 0;
     let skipped = 0;
     const errors = [];
+    const results = [];
 
     for (const c of list) {
       const releaseThreadLock = useNumberedFollowUpMessages
@@ -3834,6 +3929,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
         : null;
       if (useNumberedFollowUpMessages && !releaseThreadLock) {
         skipped++;
+        results.push({ clientId: c.id, email: c.mailTo, status: 'skipped', reason: 'thread locked' });
         updateRecords(database, ({ get, set }) => {
           const running = get('campaigns', camp.id);
           if (!running) return;
@@ -3867,6 +3963,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
 
       if (!eligible) {
         skipped++;
+        results.push({ clientId: c.id, email: c.mailTo, status: 'skipped', reason: 'client or email not eligible' });
 
         updateRecords(database, ({ get, set }) => {
           const running = get('campaigns', camp.id);
@@ -3889,6 +3986,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
 
       let delivered = false;
       let mailFields = null;
+      let personalizedBody = '';
       const isFollowUp = replyToLast && threadContext.hasHistory;
       const threading = makeMailThreading(threadContext, createMailMessageId(), isFollowUp);
       const message = useNumberedFollowUpMessages
@@ -3897,9 +3995,8 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
       const personalizedSubject = isFollowUp ? replySubject(threadContext.threadSubject) : fill(message.subject, { ...recipient, email: c.mailTo });
 
       try {
+        personalizedBody = fill(message.body, { ...recipient, email: c.mailTo });
         if (!simulate) {
-          const mailClient = { ...recipient, email: c.mailTo };
-          const personalizedBody = fill(message.body, mailClient);
           let delivery;
 
           if (useGmail && !simulate) {
@@ -3908,7 +4005,8 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
               subject: personalizedSubject,
               text: personalizedBody,
               html: emailHtml(personalizedBody),
-              threading
+              threading,
+              attachments
             });
           } else if (transporter) {
             // Send via SMTP (directly from contact@righthead.in)
@@ -3918,6 +4016,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
               subject: personalizedSubject,
               text: personalizedBody,
               html: emailHtml(personalizedBody),
+              attachments: attachments.map(a => ({ filename: a.filename, contentType: a.contentType, content: Buffer.from(a.data, 'base64') })),
               messageId: threading.messageId,
               ...(threading.inReplyTo ? { inReplyTo: threading.inReplyTo } : {}),
               ...(threading.references.length ? { references: threading.references } : {})
@@ -3930,18 +4029,19 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
               subject: personalizedSubject,
               text: personalizedBody,
               html: emailHtml(personalizedBody),
-              threading
+              threading,
+              attachments
             });
           }
 
           mailFields = mailActivityFields({
-            email: c.mailTo, subject: personalizedSubject, context: threadContext,
+            email: c.mailTo, subject: personalizedSubject, body: personalizedBody, context: threadContext,
             replyToLast, threading, delivery
           });
           await new Promise(resolve => setTimeout(resolve, 500));
         } else {
           mailFields = mailActivityFields({
-            email: c.mailTo, subject: personalizedSubject, context: threadContext,
+            email: c.mailTo, subject: personalizedSubject, body: personalizedBody, context: threadContext,
             replyToLast, threading, delivery: null
           });
         }
@@ -3953,6 +4053,8 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
         console.error(`Mass mail send failed for ${c.mailTo}:`, e.message);
         errors.push(formatMailDeliveryProblem(c.mailTo, transporter ? smtpErrorMessage(e) : e.message));
       }
+
+      results.push({ clientId: c.id, email: c.mailTo, status: delivered ? 'sent' : 'failed', reason: delivered ? '' : 'send failed' });
 
       updateRecords(database, ({ get, set }) => {
         const running = get('campaigns', camp.id);
@@ -4010,7 +4112,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
     }
 
     const completed = load().campaigns.find(x => x.id === camp.id) || camp;
-    res.json({ ...completed, errors: errors.slice(0, 5) });
+    res.json({ ...completed, results: results.slice(0, 500), errors: errors.slice(0, 5) });
   } finally {
     massMailInProgress = false;
   }
