@@ -483,7 +483,28 @@ function populateYearFilters() {
     trackerYear.value = trackerYears.includes(selectedTrackerYear) ? selectedTrackerYear : currentTrackerYear;
   }
 }
+function sortedCandidateInterviews(item) {
+  // Order interviews chronologically so the "last" interview is by interview date.
+  return (item.interviews || [])
+    .map((interview, index) => ({ interview, index }))
+    .sort((a, b) => String(normalizedDateKey(a.interview.date) || '9999-99-99').localeCompare(String(normalizedDateKey(b.interview.date) || '9999-99-99')) || a.index - b.index)
+    .map(entry => entry.interview);
+}
+function candidateFinalStageFromLastInterview(item) {
+  // The candidate's final status is fixed by the latest interview (by date):
+  // take that interview's outcome; fall back to the candidate's own stage.
+  const interviews = sortedCandidateInterviews(item);
+  const last = interviews.at(-1);
+  if (last) {
+    const outcome = trackerOutcomeStage(item, last);
+    if (outcome) return outcome;
+  }
+  if (['Rejected', 'Offer', 'Offer released', 'Joined'].includes(item.stage)) return item.stage === 'Offer released' ? 'Offer' : item.stage;
+  return isShortlistedCandidateStage(item.stage) ? 'Shortlisted' : null;
+}
 function candidateDetailsMarkup(item) {
+  const interviewsSorted = sortedCandidateInterviews(item);
+  const finalStage = candidateFinalStageFromLastInterview(item);
   const fields = [
     ['Email', item.email], ['Phone', item.phone], ['Contact details', item.contactDetails], ['Month', item.month],
     ['Interview date', item.interviewDate], ['Interview completion', item.interviewCompletionStatus], ['Interview completed on', item.interviewCompletedAt], ['Interview mode', item.interviewMode], ['Interview time', item.interviewTime],
@@ -492,9 +513,15 @@ function candidateDetailsMarkup(item) {
     ['Final call', item.finalCall], ['Joining date', item.doj], ['Source', item.source], ['Feedback', item.feedback],
     ['Remarks', item.remarks], ['Notes', item.notes], ['Added', item.createdAt]
   ].filter(([, value]) => value);
-  const interviews = (item.interviews || []).map((interview, index) => `<li><strong>Interview ${index + 1}</strong>: ${escapeHTML([interview.date, interview.completedAt, interview.company, interview.role, interview.recruiter, interview.mode, interview.time, interview.completionStatus, interview.candidateStatus, interview.clientStatus, interview.remarks].filter(Boolean).join(' · '))}</li>`).join('');
+  const interviews = interviewsSorted.map((interview, index) => {
+    const perInterviewStage = trackerOutcomeStage(item, interview);
+    const parts = [interview.date, interview.completedAt, interview.company, interview.role, interview.recruiter, interview.mode, interview.time, interview.completionStatus, interview.candidateStatus, interview.clientStatus];
+    if (perInterviewStage) parts.push(`Stage: ${stageLabel(perInterviewStage)}`);
+    return `<li><strong>Interview ${index + 1}</strong>${interview.date ? ` (${escapeHTML(interview.date)})` : ''}: ${escapeHTML(parts.filter(Boolean).join(' · '))}</li>`;
+  }).join('');
   const history = (item.statusHistory || []).map(event => `<li>${escapeHTML([event.at || event.date, event.fromStage ? `${stageLabel(event.fromStage)} → ${stageLabel(event.stage)}` : stageLabel(event.stage), event.recruiter, event.notes].filter(Boolean).join(' · '))}</li>`).join('');
-  return `<div class="all-candidate-details">${fields.map(([label, value]) => `<div><strong>${escapeHTML(label)}</strong><span>${escapeHTML(value)}</span></div>`).join('')}${interviews ? `<section><strong>Interview history</strong><ul>${interviews}</ul></section>` : ''}${history ? `<section><strong>Status history</strong><ul>${history}</ul></section>` : ''}</div>`;
+  const finalLine = finalStage ? `<div><strong>Final status (from last interview)</strong><span>${escapeHTML(candidateFinalStatusLabel(finalStage))}</span></div>` : '<div><strong>Final status (from last interview)</strong><span>In Progress</span></div>';
+  return `<div class="all-candidate-details">${finalLine}${fields.map(([label, value]) => `<div><strong>${escapeHTML(label)}</strong><span>${escapeHTML(value)}</span></div>`).join('')}${interviews ? `<section><strong>Interview history (oldest → latest)</strong><ul>${interviews}</ul></section>` : ''}${history ? `<section><strong>Status history</strong><ul>${history}</ul></section>` : ''}</div>`;
 }
 function render() {
   const query = $('#search').value.trim().toLowerCase();
