@@ -560,7 +560,7 @@ function render() {
     <td>${recruiterReferenceMarkup(item.recruiter)}</td>
     <td>${escapeHTML(item.source || '”?')}</td>
     <td><label class="sr-only" for="stage-${escapeHTML(item.id)}">Stage for ${escapeHTML(item.name)}</label><select class="stage-select stage-${escapeHTML(stageLabel(displayStage(item)))}" id="stage-${escapeHTML(item.id)}" data-action="stage">${STAGES.map(option => `<option value="${option}" ${stageLabel(displayStage(item)) === option ? 'selected' : ''}>${stageLabel(option)}</option>`).join('')}</select></td>
-    <td>${displayDate(item.createdAt)}</td>
+    <td>${displayDate(candidateInterviewEntries(item).map(interview => interview.date).filter(Boolean).sort().at(-1) || item.interviewDate || item.createdAt)}</td>
     <td><div class="row-actions"><button class="action-button" type="button" data-action="details" aria-expanded="false">Details</button><button class="action-button" type="button" data-action="edit">Edit</button><button class="action-button delete" type="button" data-action="delete">Delete</button></div></td>
   </tr><tr class="candidate-details-row" data-details-for="${escapeHTML(item.id)}" hidden><td colspan="9">${candidateDetailsMarkup(item)}</td></tr>`).join('');
   const isEmpty = uniqueCandidates.length === 0;
@@ -636,6 +636,12 @@ function syncSelectionUI() {
   });
   $('#selectedCandidateCount').textContent = selectedCandidateIds.size;
   $('#candidateBulkActions').hidden = selectedCandidateIds.size === 0 || !$('#cvsharesView').hidden;
+  const keepSelect = $('#mergeKeepCandidate');
+  const selected = candidates.filter(candidate => selectedCandidateIds.has(candidate.id));
+  const previousKeep = keepSelect.value;
+  keepSelect.innerHTML = selected.map(candidate => `<option value="${escapeHTML(candidate.id)}">${escapeHTML(candidate.referenceCode || candidate.id)} · ${escapeHTML(candidate.name)}</option>`).join('');
+  if (selected.some(candidate => candidate.id === previousKeep)) keepSelect.value = previousKeep;
+  $('#mergeSelectedCandidates').disabled = selected.length < 2;
   const selectedInterviewRows = [...$('#interviewRows').querySelectorAll('[data-interview-candidate]')]
     .filter(row => selectedCandidateIds.has(row.dataset.interviewCandidate));
   $('#selectedInterviewCount').textContent = selectedInterviewRows.length;
@@ -758,6 +764,24 @@ document.body.addEventListener('change', event => {
   syncSelectionUI();
 });
 $('#clearCandidateSelection').addEventListener('click', () => { selectedCandidateIds.clear(); syncSelectionUI(); });
+$('#mergeSelectedCandidates').addEventListener('click', async event => {
+  const ids = [...selectedCandidateIds];
+  if (ids.length < 2) return;
+  const keepId = $('#mergeKeepCandidate').value;
+  const keeper = candidates.find(candidate => candidate.id === keepId);
+  const removeCount = ids.length - 1;
+  if (!keeper || !confirm(`Combine all selected candidate profiles and interview histories under ${keeper.referenceCode || keeper.name}? The other ${removeCount} record${removeCount === 1 ? '' : 's'} will be removed after their data is combined.`)) return;
+  const button = event.currentTarget; button.disabled = true;
+  try {
+    const result = await api(`/candidates/${encodeURIComponent(keepId)}/merge`, 'POST', { sourceIds: ids.filter(id => id !== keepId) });
+    selectedCandidateIds.clear();
+    await loadCandidates();
+    $('#workspaceMessage').textContent = `Combined ${result.merged} candidate record${result.merged === 1 ? '' : 's'} under ${result.candidate.referenceCode || result.candidate.name}; ${result.interviews} interview rounds are now together.`;
+    $('#workspaceMessage').hidden = false;
+  } catch (error) {
+    $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false;
+  } finally { button.disabled = false; syncSelectionUI(); }
+});
 $('#updateSelectedInterviewCompletion').addEventListener('click', async event => {
   const button = event.currentTarget;
   const message = $('#interviewBulkMessage');
@@ -842,6 +866,18 @@ $('#deleteSelectedCandidates').addEventListener('click', async () => {
   } finally { button.disabled = false; button.textContent = 'Delete selected'; syncSelectionUI(); }
 });
 $('#candidateForm').addEventListener('submit', submitCandidate);
+$('#candidateLookupForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const code = $('#candidateLookupInput').value.trim().toLocaleLowerCase();
+  const candidate = candidates.find(item => String(item.referenceCode || '').trim().toLocaleLowerCase() === code);
+  const result = $('#candidateLookupResult');
+  if (!candidate) {
+    result.innerHTML = '<p class="empty-state compact">No candidate found with that Unique ID. Check the ID and try again.</p>';
+    return;
+  }
+  result.innerHTML = candidateDetailsMarkup(candidate);
+  result.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+});
 $('#addCandidate').addEventListener('click', () => openDialog());
 $('#emptyAdd').addEventListener('click', () => openDialog());
 $('#addCvShare').addEventListener('click', () => openCvShareDialog());
@@ -2371,7 +2407,7 @@ async function submitHistoricalImport(names, individual = false) {
     }
     const result = await api('/ta-imports', 'POST', { workbookBase64: importFileBase64, sourceName: importFile?.name || 'Historical workbook', sheets: names });
     const details = result.worksheets.map(sheet => {
-      if (sheet.status === 'imported') return `${sheet.name}: ${sheet.recordsImported} records processed, ${sheet.candidatesCreated} new candidates, ${sheet.interviewsAdded} interviews`;
+      if (sheet.status === 'imported') return `${sheet.name}: ${sheet.recordsImported} records processed, ${sheet.candidatesCreated} new candidates, ${sheet.interviewsAdded} interviews${sheet.rowsSkippedMissingCandidate ? `, ${sheet.rowsSkippedMissingCandidate} row(s) skipped because Candidate was blank` : ''}`;
       const previous = result.report?.worksheets?.find(item => item.name === sheet.name);
       return `${sheet.name}: already imported (${previous?.candidatesCreated || 0} candidates and ${previous?.interviewsAdded || 0} interviews were imported earlier)`;
     }).join('\n');
@@ -2383,7 +2419,7 @@ async function submitHistoricalImport(names, individual = false) {
       ? `This workbook was imported earlier. No duplicate records were added; the existing records remain in your trackers.\n${details}`
       : matchedExisting
         ? `The worksheet rows were checked against existing records. No duplicates were added; existing candidate and interview data remains in your trackers.\n${details}`
-        : `Historical import report\n${details}\nNew in this run: ${result.candidatesCreated} candidates, ${result.interviewsAdded} interview rounds and ${result.cvSharesAdded || 0} CV shares; ${result.duplicatesSkipped} exact duplicates skipped. Original worksheet data was archived.`;
+        : `Historical import report\n${details}\nNew in this run: ${result.candidatesCreated} candidates, ${result.interviewsAdded} interview rounds and ${result.cvSharesAdded || 0} CV shares; ${result.duplicatesSkipped} exact duplicates skipped${result.rowsSkippedMissingCandidate ? `; ${result.rowsSkippedMissingCandidate} row(s) without a Candidate value skipped` : ''}. Original worksheet data was archived.`;
     $('#workspaceMessage').hidden = false;
   } catch (error) { $('#importError').textContent = error.message; }
   finally { button.textContent = individual ? 'Import this worksheet' : 'Import selected worksheets'; button.disabled = individual ? !activeImportSheet : !importSheets.some(sheet => sheet.selected); }

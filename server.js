@@ -46,7 +46,13 @@ let usingPostgres = Boolean(crmPostgresUrl);
 const talentPostgresUrl = normalizePostgresUrl(process.env.SUPABASE_DB_URL, 'SUPABASE_DB_URL');
 const DB_FILE = process.env.CRM_DB_FILE || path.join(__dirname, 'data', 'crm.sqlite');
 const LEGACY_DB_FILE = path.join(__dirname, 'data', 'db.json');
-const talentDatabase = talentPostgresUrl ? await openPostgresDatabase(talentPostgresUrl) : null;
+let talentDatabase = null;
+if (talentPostgresUrl) {
+  try { talentDatabase = await openPostgresDatabase(talentPostgresUrl); }
+  catch (error) {
+    throw new Error(`Could not connect to the Talent Acquisition PostgreSQL database (SUPABASE_DB_URL): ${error.message}`);
+  }
+}
 const talentOnlyMode = process.env.TALENT_ONLY_MODE === '1';
 if (process.env.NODE_ENV === 'production' && !talentDatabase) {
   throw new Error('SUPABASE_DB_URL is required in production for the separate Talent Acquisition database.');
@@ -1271,6 +1277,34 @@ app.delete('/api/candidates/:id', asyncRoute(async (req, res) => {
   save(db);
   await flush(database);
   res.json({ ok: true });
+}));
+
+app.post('/api/candidates/:id/merge', asyncRoute(async (req, res) => {
+  const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
+  const keeper = db.candidates.find(row => row.id === req.params.id);
+  const sourceIds = req.body?.sourceIds;
+  if (!keeper) return res.status(404).json({ error: 'The candidate to keep was not found.' });
+  if (!Array.isArray(sourceIds) || !sourceIds.length || sourceIds.length > 100 || sourceIds.includes(keeper.id) || sourceIds.some(id => typeof id !== 'string')) return res.status(400).json({ error: 'Choose at least one other candidate to combine.' });
+  const uniqueSourceIds = [...new Set(sourceIds)];
+  const sources = uniqueSourceIds.map(id => db.candidates.find(row => row.id === id));
+  if (sources.some(row => !row) || (account && [keeper, ...sources].some(row => !recruiterOwns(row, account.name)))) return res.status(404).json({ error: 'One or more selected candidates were not found.' });
+  const allRecords = [keeper, ...sources];
+  for (const field of ['name', 'role', 'email', 'phone', 'source', 'notes', 'company', 'recruiter', 'month', 'interviewDate', 'interviewCompletedAt', 'interviewStatus', 'interviewCompletionStatus', 'interviewMode', 'interviewTime', 'clientStatus', 'contactDetails', 'feedback', 'finalCall', 'doj', 'remarks', 'sharedDate', 'shortlistedDate', 'selectedDate', 'offeredDate', 'rejectedDate']) {
+    if (!String(keeper[field] || '').trim()) keeper[field] = allRecords.find(row => String(row[field] || '').trim())?.[field] || '';
+  }
+  const seenInterviewIds = new Set();
+  keeper.interviews = allRecords.flatMap(row => Array.isArray(row.interviews) && row.interviews.length ? row.interviews : (row.interviewDate || row.interviewStatus ? [{ date: row.interviewDate, completedAt: row.interviewCompletedAt, completionStatus: row.interviewCompletionStatus, mode: row.interviewMode, time: row.interviewTime, candidateStatus: row.interviewStatus, clientStatus: row.clientStatus, company: row.company, role: row.role, recruiter: row.recruiter, email: row.email, phone: row.phone, contactDetails: row.contactDetails, remarks: row.remarks }] : []))
+    .map(interview => ({ ...interview, id: interview.id || uid() }))
+    .filter(interview => { if (seenInterviewIds.has(interview.id)) interview.id = uid(); seenInterviewIds.add(interview.id); return true; })
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  keeper.statusHistory = allRecords.flatMap(row => row.statusHistory || []).sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+  keeper.imported = allRecords.some(row => row.imported);
+  keeper.createdAt = allRecords.map(row => row.createdAt).filter(Boolean).sort()[0] || keeper.createdAt;
+  keeper.updatedAt = now();
+  const removed = new Set(uniqueSourceIds);
+  db.candidates = db.candidates.filter(row => !removed.has(row.id));
+  save(db); await flush(database);
+  res.json({ candidate: keeper, merged: sources.length, interviews: keeper.interviews.length });
 }));
 
 const TA_METRICS = ['Candidate Shared', 'Candidate Shortlisted', 'Candidate Offered', 'Candidate Joined (Name)'];

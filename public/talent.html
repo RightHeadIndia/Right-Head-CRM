@@ -95,7 +95,7 @@
   </aside>
   <div id="workspaceMessage" class="weekly-message" role="status" hidden></div>
   <div id="candidateBulkActions" class="bulk-actions" hidden>
-    <div class="bulk-actions-general"><span><strong id="selectedCandidateCount">0</strong> candidates selected</span><div class="candidate-bulk-fields"><label>Set status<select id="bulkCandidateStage"></select></label><button id="updateSelectedCandidateStage" class="secondary-button" type="button">Update selected status</button><button id="clearCandidateSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCandidates" class="danger-button" type="button">Delete selected</button></div></div>
+    <div class="bulk-actions-general"><span><strong id="selectedCandidateCount">0</strong> candidates selected</span><div class="candidate-bulk-fields"><label>Keep candidate ID<select id="mergeKeepCandidate"></select></label><button id="mergeSelectedCandidates" class="secondary-button" type="button">Combine selected data</button><label>Set status<select id="bulkCandidateStage"></select></label><button id="updateSelectedCandidateStage" class="secondary-button" type="button">Update selected status</button><button id="clearCandidateSelection" class="secondary-button" type="button">Clear selection</button><button id="deleteSelectedCandidates" class="danger-button" type="button">Delete selected</button></div></div>
     <div id="interviewBulkActions" class="interview-bulk-fields" hidden><strong class="interview-bulk-count"><span id="selectedInterviewCount">0</span> interview rounds selected</strong><label>Set completion<select id="bulkInterviewCompletion"><option value="__unchanged">Keep current</option><option value="">Not confirmed</option><option value="Scheduled">Scheduled</option><option value="Rescheduled">Rescheduled</option><option value="Completed">Completed</option><option value="Cancelled">Cancelled</option><option value="No-show">No-show</option></select></label><label>Set actual date<input id="bulkInterviewCompletedAt" type="date" aria-label="Actual completion date for selected interviews"></label><label><input id="clearBulkInterviewCompletedAt" type="checkbox"> Clear actual dates</label><button id="updateSelectedInterviewCompletion" class="secondary-button" type="button">Update completion</button></div>
   </div>
   <section class="tracker-view" id="interviewsView">
@@ -213,6 +213,11 @@
     </section>
   </section>
   <section class="tracker-view" id="pipelineView" hidden>
+  <section class="candidate-panel candidate-id-lookup" aria-labelledby="candidateLookupTitle">
+    <div class="panel-heading"><div><h2 id="candidateLookupTitle">View all data by Unique ID</h2><p>Enter a TA candidate ID to open the complete profile and interview history.</p></div></div>
+    <form id="candidateLookupForm" class="filters"><label class="search-wrap"><span aria-hidden="true">⌕</span><input id="candidateLookupInput" type="search" placeholder="e.g. RH-C0273" aria-label="Candidate Unique ID" required></label><button class="primary-button" type="submit">Show candidate data</button></form>
+    <div id="candidateLookupResult" aria-live="polite"></div>
+  </section>
   <section class="candidate-panel">
     <div class="panel-heading">
       <div><h2>All Candidates</h2></div>
@@ -225,7 +230,7 @@
     <div id="candidateSectionMetrics" class="mis-metrics section-summary-metrics" aria-label="Candidate pipeline summary"></div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th><input type="checkbox" data-select-all aria-label="Select all visible candidates"></th><th>Candidate</th><th>Position</th><th>Company</th><th>Recruiter</th><th>Source</th><th>Stage</th><th>Added</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <thead><tr><th><input type="checkbox" data-select-all aria-label="Select all visible candidates"></th><th>Candidate</th><th>Position</th><th>Company</th><th>Recruiter</th><th>Source</th><th>Stage</th><th>Interview date</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody id="candidateRows"></tbody>
       </table>
       <div id="emptyState" class="empty-state" hidden><span class="empty-icon" aria-hidden="true">＋</span><strong>No candidates yet</strong><p>Add your first candidate to start building the hiring pipeline.</p><button class="text-button" type="button" id="emptyAdd">Add a candidate <span aria-hidden="true">→</span></button></div>
