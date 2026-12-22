@@ -649,7 +649,7 @@ function cleanClientInput(value, partial = false) {
 function cleanCandidateInput(value, partial = false) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: 'candidate data must be an object' };
   const clean = {};
-  const fields = { name: 200, role: 200, email: 254, phone: 50, source: 200, notes: 6000, company: 200, recruiter: 200, month: 10, interviewDate: 30, interviewCompletedAt: 30, interviewStatus: 100, interviewCompletionStatus: 30, interviewMode: 100, interviewTime: 100, clientStatus: 200, contactDetails: 500, feedback: 6000, finalCall: 200, doj: 30, remarks: 6000, sharedDate: 30, shortlistedDate: 30, selectedDate: 30, offeredDate: 30, rejectedDate: 30 };
+  const fields = { referenceCode: 40, name: 200, role: 200, email: 254, phone: 50, source: 200, notes: 6000, company: 200, recruiter: 200, month: 10, interviewDate: 30, interviewCompletedAt: 30, interviewStatus: 100, interviewCompletionStatus: 30, interviewMode: 100, interviewTime: 100, clientStatus: 200, contactDetails: 500, feedback: 6000, finalCall: 200, doj: 30, remarks: 6000, sharedDate: 10, shortlistedDate: 10, selectedDate: 10, offeredDate: 10, rejectedDate: 10 };
   for (const [field, max] of Object.entries(fields)) {
     if (value[field] === undefined) continue;
     if (value[field] !== null && typeof value[field] !== 'string') return { error: `${field} must be text` };
@@ -659,6 +659,7 @@ function cleanCandidateInput(value, partial = false) {
   if (!partial && !clean.role) return { error: 'role is required' };
   if (clean.name !== undefined && !clean.name) return { error: 'name is required' };
   if (clean.role !== undefined && !clean.role) return { error: 'role is required' };
+  if (clean.referenceCode !== undefined && clean.referenceCode && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(clean.referenceCode)) return { error: 'Unique ID can use letters, numbers, dots, underscores, and hyphens.' };
   if (clean.email && !EMAIL_PATTERN.test(clean.email)) return { error: 'email is not valid' };
   if (clean.interviewCompletedAt && !validDateOnly(clean.interviewCompletedAt)) return { error: 'Choose a valid interview completion date.' };
   if (value.stage !== undefined) {
@@ -901,9 +902,9 @@ function assignTaReferenceCodes(db) {
     for (const record of records) {
       const code = String(record.referenceCode || '');
       const match = code.match(new RegExp(`^${prefix}(\\d+)$`));
-      if (match && !used.has(code)) {
-        used.add(code);
-        sequence = Math.max(sequence, Number(match[1]) || 0);
+      if (code && /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(code) && !used.has(code.toLocaleLowerCase())) {
+        used.add(code.toLocaleLowerCase());
+        if (match) sequence = Math.max(sequence, Number(match[1]) || 0);
       } else if (code) {
         record.referenceCode = '';
         changed = true;
@@ -912,9 +913,9 @@ function assignTaReferenceCodes(db) {
     for (const record of records) {
       if (record.referenceCode) continue;
       let code;
-      do { sequence++; code = `${prefix}${String(sequence).padStart(4, '0')}`; } while (used.has(code));
+      do { sequence++; code = `${prefix}${String(sequence).padStart(4, '0')}`; } while (used.has(code.toLocaleLowerCase()));
       record.referenceCode = code;
-      used.add(code);
+      used.add(code.toLocaleLowerCase());
       changed = true;
     }
   }
@@ -957,6 +958,7 @@ app.post('/api/candidates', asyncRoute(async (req, res) => {
   const account = recruiterOnly(req, res, db); if (account === false) return;
   const result = cleanCandidateInput(account ? { ...req.body, recruiter: account.name } : req.body);
   if (result.error) return res.status(400).json({ error: result.error });
+  if (result.clean.referenceCode && db.candidates.some(item => String(item.referenceCode || '').toLocaleLowerCase() === result.clean.referenceCode.toLocaleLowerCase())) return res.status(409).json({ error: 'That Unique ID is already assigned to another candidate.' });
   const codesAssigned = assignTaReferenceCodes(db);
   const incomingEmail = String(result.clean.email || '').trim().toLocaleLowerCase();
   const incomingPhone = String(result.clean.phone || '').replace(/\D/g, '').slice(-10);
@@ -1092,6 +1094,7 @@ app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
   const result = cleanCandidateInput(account ? { ...req.body, recruiter: account.name } : req.body, true);
   if (result.error) return res.status(400).json({ error: result.error });
   if (!Object.keys(result.clean).length) return res.status(400).json({ error: 'candidate changes are required' });
+  if (result.clean.referenceCode && db.candidates.some(item => item.id !== candidate.id && String(item.referenceCode || '').toLocaleLowerCase() === result.clean.referenceCode.toLocaleLowerCase())) return res.status(409).json({ error: 'That Unique ID is already assigned to another candidate.' });
   if (Array.isArray(result.clean.interviews)) {
     const previous = candidate.interviews || [];
     const usedIds = new Set();

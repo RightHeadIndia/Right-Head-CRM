@@ -843,6 +843,9 @@ async function openClient(id) {
   const c = id ? clients.find(x => x.id === id) : {};
   editingClientUpdatedAt = id ? (c?.updatedAt || c?.createdAt || '') : '';
   const acts = id ? await api(`/clients/${id}/activities`) : [];
+  const sentEmails = acts.filter(activity => activity.type === 'mail').sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  const latestEmail = sentEmails[0];
+  const latestReminder = latestEmail ? (Number(latestEmail.followUpNumber) || Number((latestEmail.note || '').match(/follow-up #(\d+)/i)?.[1]) || 0) : 0;
   $('#modalBox').innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
     <h2 style="margin:0">${id ? esc(c.name) : 'Add Client'}</h2>
     <button class="btn small" onclick="closeModal()" title="Close" style="border:0;background:transparent;font-size:22px;cursor:pointer;color:var(--muted);padding:0 6px;line-height:1">&times;</button>
@@ -874,6 +877,7 @@ async function openClient(id) {
   ${id ? clientAiPanel(id) + await clientExtras(id) : ''}
   ${id ? `<div class="timeline"><b>Complete client activity history</b>
     <div class="note" style="margin:8px 0">${c.followUp ? `Next scheduled reminder: ${esc(new Date(c.followUp).toLocaleString([], { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }))}` : 'No reminder is currently scheduled.'}</div>
+    <div class="note" style="margin:8px 0"><b>Latest email:</b> ${latestEmail ? `${esc(latestEmail.emailAddress || c.email || 'Address not recorded')} · ${latestReminder ? `Reminder #${latestReminder}` : 'Initial email'}${latestEmail.emailSubject ? ` · ${esc(latestEmail.emailSubject)}` : ''}${latestEmail.deliveryStatus ? ` · ${esc(latestEmail.deliveryStatus)}` : ''}<br><b>Next reminder:</b> ${latestReminder >= 4 ? 'Numbered reminders #1–#4 complete' : latestReminder ? `#${latestReminder + 1}` : '#1 (after the initial email)'}${c.followUp ? ` · due ${esc(new Date(c.followUp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}` : ' · no due date set'}<div style="margin-top:8px"><b>Message shared:</b><div style="margin-top:4px;white-space:pre-wrap">${latestEmail.emailBody ? esc(latestEmail.emailBody) : 'Message content was not saved for this older email.'}</div></div>` : 'No email has been sent or logged yet. The next email will be the initial email.'}</div>
     <div style="color:var(--muted);font-size:12px;margin:6px 0 10px">Sent emails and follow-ups, replies, notes, calls, and client record changes appear below, newest first.</div>
     <div style="margin:10px 0"><b>Log activity / client reply</b></div>
     <div style="display:flex;gap:8px;margin:10px 0"><input id="a_note" style="flex:1" placeholder="Type note or paste the client's message...">

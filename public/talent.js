@@ -664,7 +664,7 @@ function openDialog(candidate) {
         contactDetails: latestInterview.contactDetails, email: latestInterview.email, phone: latestInterview.phone,
         remarks: latestInterview.remarks
       };
-      for (const field of ['name', 'role', 'stage', 'email', 'phone', 'source', 'notes', 'company', 'recruiter', 'month', 'interviewDate', 'interviewCompletedAt', 'interviewCompletionStatus', 'interviewMode', 'interviewTime', 'interviewStatus', 'clientStatus', 'contactDetails', 'sharedDate', 'shortlistedDate', 'selectedDate', 'offeredDate', 'rejectedDate', 'finalCall', 'doj', 'feedback', 'remarks']) {
+      for (const field of ['referenceCode', 'name', 'role', 'stage', 'email', 'phone', 'source', 'notes', 'company', 'recruiter', 'month', 'interviewDate', 'interviewCompletedAt', 'interviewCompletionStatus', 'interviewMode', 'interviewTime', 'interviewStatus', 'clientStatus', 'contactDetails', 'sharedDate', 'shortlistedDate', 'selectedDate', 'offeredDate', 'rejectedDate', 'finalCall', 'doj', 'feedback', 'remarks']) {
       const value = candidate[field] || interviewValues[field] || (field === 'stage' ? 'Screening' : '');
       form.elements[field].value = field === 'interviewTime' ? formatInterviewTime(value) : field === 'stage' || field === 'interviewStatus' ? stageLabel(value) : value;
     }
