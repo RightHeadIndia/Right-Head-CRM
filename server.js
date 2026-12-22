@@ -486,7 +486,7 @@ app.patch('/api/health-assessments/:id', asyncRoute(async (req, res) => {
   record.consultantUpdatedAt = now(); save(db); await flush(database); res.json(record);
 }));
 const STAGES = ['new', 'contacted', 'replied', 'onboarded', 'rejected'];
-const CANDIDATE_STAGES = ['Screening', 'Interview', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Blacklisted', 'Withdrawn', 'Dropped'];
+const CANDIDATE_STAGES = ['Screening', 'Interview', 'Awaiting Feedback', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Blacklisted', 'Withdrawn', 'Dropped'];
 const LEGACY_CANDIDATE_STAGES = { Unspecified: 'Screening', Applied: 'Screening', Hired: 'Joined', Joining: 'Joined' };
 function candidateImportStage(stage) {
   const value = String(stage || '').trim(), key = value.toLocaleLowerCase();
@@ -508,6 +508,31 @@ function candidateImportStage(stage) {
   if (/interview/.test(key)) return 'Interview';
   return 'Screening';
 }
+function candidateStageFromInterviewStatus(value) {
+  const text = String(value || '').trim(), key = text.toLocaleLowerCase();
+  const exact = CANDIDATE_STAGES.find(stage => stage.toLocaleLowerCase() === key);
+  if (exact) return exact;
+  if (/offer released/.test(key)) return 'Offer released';
+  if (/\b(joined|hired)\b/.test(key)) return 'Joined';
+  if (/\boffer(?:ed|s)?\b/.test(key)) return 'Offer';
+  if (/\bselected\b/.test(key)) return 'Selected';
+  if (/shortlisted for ti/.test(key)) return 'Shortlisted for TI';
+  if (/shortlisted for pi/.test(key)) return 'Shortlisted for PI';
+  if (/not\s+short.?list/.test(key)) return 'Not shortlisted';
+  if (/reject|declin|not selected|not offered|not joined|no[\s-]*show/.test(key)) return 'Rejected';
+  if (/short.?list/.test(key)) return 'Shortlisted';
+  if (/await.*feedback/.test(key)) return 'Awaiting Feedback';
+  if (/interview|resched/.test(key)) return 'Interview';
+  if (/on hold|\bhold\b/.test(key)) return 'On hold';
+  if (/withdraw/.test(key)) return 'Withdrawn';
+  if (/black.?list/.test(key)) return 'Blacklisted';
+  if (/\bdrop/.test(key)) return 'Dropped';
+  return null;
+}
+function candidateStageRank(value) {
+  const mapped = candidateStageFromInterviewStatus(value);
+  return ({ Shortlisted: 1, 'Shortlisted for TI': 1, 'Shortlisted for PI': 1, Selected: 2, Offer: 3, 'Offer released': 3, Joined: 4 })[mapped] || 0;
+}
 function latestFinalInterviewOutcome(candidate) {
   const legacy = {
     date: candidate.interviewDate,
@@ -522,11 +547,9 @@ function latestFinalInterviewOutcome(candidate) {
     interview,
     index,
     date: dateOnly(interview.date || candidate.interviewDate),
-    stage: finalInterviewStage([
-      interview.candidateStatus || candidate.interviewStatus,
-      interview.clientStatus || candidate.clientStatus,
-      interview.finalCall || candidate.finalCall
-    ].filter(Boolean).join(' '))
+    stage: candidateStageFromInterviewStatus(interview.candidateStatus || candidate.interviewStatus)
+      || candidateStageFromInterviewStatus(interview.clientStatus || candidate.clientStatus)
+      || candidateStageFromInterviewStatus(interview.finalCall || candidate.finalCall)
   })).filter(item => item.stage)
     .sort((a, b) => a.date.localeCompare(b.date) || a.index - b.index)
     .at(-1) || null;
@@ -936,22 +959,34 @@ app.get('/api/candidates', asyncRoute(async (req, res) => {
     if (LEGACY_CANDIDATE_STAGES[candidate.stage]) { candidate.stage = LEGACY_CANDIDATE_STAGES[candidate.stage]; migrated = true; }
     for (const event of candidate.statusHistory || []) if (LEGACY_CANDIDATE_STAGES[event.stage]) { event.stage = LEGACY_CANDIDATE_STAGES[event.stage]; migrated = true; }
     const outcome = latestFinalInterviewOutcome(candidate);
-    if (outcome && outcome.stage !== candidate.stage) {
-      const latestHistory = candidate.statusHistory?.at(-1);
-      const historyDate = dateOnly(latestHistory?.at || latestHistory?.date || '').slice(0, 10);
-      const interviewDate = outcome.date.slice(0, 10);
-      if (latestHistory?.fromStage && latestHistory.stage === candidate.stage && historyDate && (!interviewDate || historyDate > interviewDate)) continue;
-      const at = /^\d{4}-\d{2}-\d{2}$/.test(interviewDate) ? `${interviewDate}T12:00:00.000Z` : now();
-      candidate.statusHistory ||= [];
-      candidate.statusHistory.push({
-        fromStage: candidate.stage, stage: outcome.stage, at,
-        ...(outcome.interview.recruiter || candidate.recruiter ? { recruiter: outcome.interview.recruiter || candidate.recruiter } : {}),
-        ...(outcome.interview.company || candidate.company ? { company: outcome.interview.company || candidate.company } : {})
-      });
-      candidate.statusHistory = candidate.statusHistory.slice(-100);
-      candidate.stage = outcome.stage;
-      candidate.updatedAt = now();
-      migrated = true;
+    if (outcome) {
+      let outcomeChanged = false;
+      for (const field of ['candidateStatus', 'clientStatus', 'finalCall']) {
+        if (outcome.interview[field] !== undefined && candidate[field === 'candidateStatus' ? 'interviewStatus' : field] !== outcome.interview[field]) {
+          candidate[field === 'candidateStatus' ? 'interviewStatus' : field] = outcome.interview[field];
+          outcomeChanged = true;
+        }
+      }
+      if (outcome.stage !== candidate.stage) {
+        const at = now();
+        candidate.statusHistory ||= [];
+        const currentRank = candidateStageRank(outcome.stage);
+        candidate.statusHistory = candidate.statusHistory.map(event => !event.supersededAt && candidateStageRank(event.stage) > currentRank
+          ? { ...event, supersededAt: at }
+          : event);
+        candidate.statusHistory.push({
+          fromStage: candidate.stage, stage: outcome.stage, at,
+          ...(outcome.interview.recruiter || candidate.recruiter ? { recruiter: outcome.interview.recruiter || candidate.recruiter } : {}),
+          ...(outcome.interview.company || candidate.company ? { company: outcome.interview.company || candidate.company } : {})
+        });
+        candidate.statusHistory = candidate.statusHistory.slice(-100);
+        candidate.stage = outcome.stage;
+        outcomeChanged = true;
+      }
+      if (outcomeChanged) {
+        candidate.updatedAt = now();
+        migrated = true;
+      }
     }
   }
   if (migrated) { save(db); await flush(database); }
@@ -1111,26 +1146,34 @@ app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
       usedIds.add(id);
       return { ...interview, ...(account ? { recruiter: existingInterview?.recruiter || account.name } : {}), id };
     });
-    if (result.clean.stage === undefined) {
-      for (let index = 0; index < result.clean.interviews.length; index++) {
-        const interview = result.clean.interviews[index];
-        const existing = previous.find(item => item.id === interview.id) || previous[index];
-        if (existing?.candidateStatus === interview.candidateStatus) continue;
-        const stage = finalInterviewStage(interview.candidateStatus);
-        if (stage) result.clean.stage = stage;
+    const stageWasExplicitlyChanged = result.clean.stage !== undefined && result.clean.stage !== candidate.stage;
+    if (!stageWasExplicitlyChanged) {
+      const latestOutcome = result.clean.interviews.map((interview, index) => ({
+        interview,
+        index,
+        date: dateOnly(interview.date || candidate.interviewDate),
+        stage: candidateStageFromInterviewStatus(interview.candidateStatus)
+          || candidateStageFromInterviewStatus(interview.clientStatus)
+          || candidateStageFromInterviewStatus(interview.finalCall)
+      })).filter(item => item.stage)
+        .sort((a, b) => a.date.localeCompare(b.date) || a.index - b.index)
+        .at(-1);
+      if (latestOutcome) {
+        result.clean.stage = latestOutcome.stage;
+        if (latestOutcome.interview.candidateStatus !== undefined) result.clean.interviewStatus = latestOutcome.interview.candidateStatus;
+        if (latestOutcome.interview.clientStatus !== undefined) result.clean.clientStatus = latestOutcome.interview.clientStatus;
+        if (latestOutcome.interview.finalCall !== undefined) result.clean.finalCall = latestOutcome.interview.finalCall;
       }
     }
     // Remember every interview-round status change in the tracker, even when
     // the mapped candidate stage does not change (for example shortlisted
-    // from TI, then PI, then back to TI). Events are dated with the round's
-    // own interview date and keep the exact status text.
+    // from TI, then PI, then back to TI). The save date is the tracker event date.
     result.clean.trackerRounds = result.clean.interviews.flatMap(interview => {
       const existing = previous.find(item => item.id === interview.id) || null;
-      const previousStatus = String(existing?.candidateStatus || '').trim();
-      const nextStatus = String(interview.candidateStatus || '').trim();
+      const previousStatus = [existing?.candidateStatus, existing?.clientStatus, existing?.finalCall].filter(Boolean).map(value => String(value).trim()).join(' / ');
+      const nextStatus = [interview.candidateStatus, interview.clientStatus, interview.finalCall].filter(Boolean).map(value => String(value).trim()).join(' / ');
       if (!nextStatus || previousStatus === nextStatus) return [];
-      const eventDate = dateOnly(interview.date || existing?.date || candidate.interviewDate);
-      return [{ interview, previousStatus, nextStatus, eventDate: eventDate ? eventDate.slice(0, 10) : '' }];
+      return [{ interview, previousStatus, nextStatus }];
     });
   }
   const trackerRounds = result.clean.trackerRounds || [];
@@ -1139,22 +1182,32 @@ app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
     ...(round.interview?.role || candidate.role ? { role: round.interview?.role || candidate.role } : {}),
     ...(round.interview?.recruiter || candidate.recruiter ? { recruiter: round.interview?.recruiter || candidate.recruiter } : {})
   });
+  // Recruitment Tracker measures when the status was changed. Using the
+  // interview's original scheduled date made a status updated today disappear
+  // from the current weekly/monthly tracker and date-filtered Offered view.
+  const statusUpdatedAt = now();
   const roundEvent = (round, stage) => ({
     fromStage: stageChanged && round === latestStageRound ? candidate.stage : round.previousStatus,
     stage,
-    at: round.eventDate ? `${round.eventDate}T12:00:00.000Z` : now(),
+    at: statusUpdatedAt,
     candidateStatus: round.nextStatus,
     ...eventExtras(round)
   });
   const stageChanged = result.clean.stage && result.clean.stage !== candidate.stage;
-  const latestStageRound = stageChanged ? [...trackerRounds].reverse().find(round => finalInterviewStage(round.nextStatus) === result.clean.stage) : null;
-  const history = [...(candidate.statusHistory || [])];
+  const latestStageRound = stageChanged ? [...trackerRounds].reverse().find(round => candidateStageFromInterviewStatus(round.nextStatus) === result.clean.stage) : null;
+  let history = [...(candidate.statusHistory || [])];
   if (stageChanged) {
+    // When an interview status is corrected back to an earlier stage, retire
+    // later outcome events so Offered/Joined reports follow the current status.
+    const currentRank = candidateStageRank(result.clean.stage);
+    history = history.map(event => !event.supersededAt && candidateStageRank(event.stage) > currentRank
+      ? { ...event, supersededAt: statusUpdatedAt }
+      : event);
     if (latestStageRound) history.push(roundEvent(latestStageRound, result.clean.stage));
     else {
       const eventRecruiter = result.clean.recruiter || candidate.recruiter;
       const company = result.clean.company || candidate.company;
-      history.push({ fromStage: candidate.stage, stage: result.clean.stage, at: now(), ...(eventRecruiter ? { recruiter: eventRecruiter } : {}), ...(company ? { company } : {}) });
+      history.push({ fromStage: candidate.stage, stage: result.clean.stage, at: statusUpdatedAt, ...(eventRecruiter ? { recruiter: eventRecruiter } : {}), ...(company ? { company } : {}) });
     }
   }
   // Round transitions that do not change the mapped stage (for example
@@ -1164,7 +1217,7 @@ app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
     if (stageChanged && round === latestStageRound) continue;
     history.push(roundEvent(round, round.nextStatus));
   }
-  if (history.length !== (candidate.statusHistory || []).length) result.clean.statusHistory = history.slice(-100);
+  if (stageChanged || trackerRounds.length) result.clean.statusHistory = history.slice(-100);
   delete result.clean.trackerRounds;
   Object.assign(candidate, result.clean, { updatedAt: now() });
   save(db);
@@ -1797,7 +1850,7 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       ['CV Shortlisted', ['cvShortlisted']],
       ['Interview Shortlisted', ['interviewShortlisted']],
       ['Interviews Conducted', ['interviewsConducted']],
-      ['Selected / Offered', ['selected', 'offered']],
+      ['Offered / Joined', ['offered', 'joined']],
       ['CV Rejected', ['cvRejected']],
       ['Interview Rejected', ['interviewRejected']]
     ];
@@ -1816,11 +1869,11 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       ['CV Shortlisted', report.summary.cvShortlisted],
       ['Interview Shortlisted', report.summary.interviewShortlisted],
       ['Interviews Conducted', report.summary.interviewsConducted],
-      ['Selected / Offered', `${report.summary.selected} / ${report.summary.offered}`],
+      ['Offered / Joined', `${report.summary.offered} / ${report.summary.joined}`],
       ['CV Rejected', report.summary.cvRejected],
       ['Interview Rejected', report.summary.interviewRejected],
       [],
-      ['Recruiter', 'CV Shared', 'CV Target', 'Achievement %', 'Remaining Target', 'CV Shortlisted', 'Interview Shortlisted', 'Interviews Conducted', 'Selected / Offered', 'CV Rejected', 'Interview Rejected']
+      ['Recruiter', 'CV Shared', 'CV Target', 'Achievement %', 'Remaining Target', 'CV Shortlisted', 'Interview Shortlisted', 'Interviews Conducted', 'Offered / Joined', 'CV Rejected', 'Interview Rejected']
     ];
     const totalTarget = report.rows.reduce((sum, row) => sum + (targetValue(row) || 0), 0);
     const totalTargetConfigured = report.rows.some(row => targetValue(row) !== null);
@@ -1829,14 +1882,14 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
       achievement(report.summary.cvShared, totalTarget),
       totalTargetConfigured ? Math.max(0, totalTarget - report.summary.cvShared) : 'N/A',
       report.summary.cvShortlisted, report.summary.interviewShortlisted, report.summary.interviewsConducted,
-      `${report.summary.selected} / ${report.summary.offered}`, report.summary.cvRejected, report.summary.interviewRejected
+      `${report.summary.offered} / ${report.summary.joined}`, report.summary.cvRejected, report.summary.interviewRejected
     ]);
     report.rows.forEach(row => {
       const target = targetValue(row);
       summaryRows.push([
         row.recruiter, row.cvShared, target === null ? 'N/A' : target, achievement(row.cvShared, target),
         target === null ? 'N/A' : Math.max(0, target - row.cvShared), row.cvShortlisted, row.interviewShortlisted, row.interviewsConducted,
-        `${row.selected} / ${row.offered}`, row.cvRejected, row.interviewRejected
+        `${row.offered} / ${row.joined}`, row.cvRejected, row.interviewRejected
       ]);
     });
     const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
@@ -1880,9 +1933,9 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
             return `${activityCount(recruiter, metrics, column)} / ${target === null ? 'N/A' : target}`;
           }
           if (metrics.length === 2) {
-            const selected = activityCount(recruiter, ['selected'], column);
-            const offered = activityCount(recruiter, ['offered'], column);
-            return `${selected} / ${offered}`;
+            const first = activityCount(recruiter, [metrics[0]], column);
+            const second = activityCount(recruiter, [metrics[1]], column);
+            return `${first} / ${second}`;
           }
           return activityCount(recruiter, metrics, column);
         });
@@ -2019,10 +2072,10 @@ app.get('/api/ta-export.xlsx', asyncRoute(async (req, res) => {
         const day = TA_DAYS[offset], dayKey = date.toISOString().slice(0, 10);
         const count = metric === TA_METRICS[0] ? (db.taCvShares || []).filter(share => String(share.recruiter || '').toLowerCase() === recruiter.toLowerCase() && String(share.sharedAt || '').slice(0, 10) === dayKey).length : candidates.filter(c => {
           const stage = metric === TA_METRICS[1] ? 'Shortlisted' : metric === TA_METRICS[2] ? 'Offer' : 'Joined';
-          return (c.statusHistory || []).some(h => String(h.recruiter || c.recruiter || '').toLowerCase() === recruiter.toLowerCase() && h.at.slice(0, 10) === dayKey && (LEGACY_CANDIDATE_STAGES[h.stage] || h.stage) === stage);
+          return (c.statusHistory || []).some(h => !h.supersededAt && String(h.recruiter || c.recruiter || '').toLowerCase() === recruiter.toLowerCase() && h.at.slice(0, 10) === dayKey && (LEGACY_CANDIDATE_STAGES[h.stage] || h.stage) === stage);
         }).length;
         const manual = reports.find(r => r.recruiter === recruiter)?.manual?.[metric]?.[day] || {};
-        row[`${day} Count/Names`] = metric === TA_METRICS[3] ? candidates.filter(c => (c.statusHistory || []).some(h => String(h.recruiter || c.recruiter || '').toLowerCase() === recruiter.toLowerCase() && h.at.slice(0, 10) === dayKey && (LEGACY_CANDIDATE_STAGES[h.stage] || h.stage) === 'Joined')).map(c => c.name).join(', ') : count;
+        row[`${day} Count/Names`] = metric === TA_METRICS[3] ? candidates.filter(c => (c.statusHistory || []).some(h => !h.supersededAt && String(h.recruiter || c.recruiter || '').toLowerCase() === recruiter.toLowerCase() && h.at.slice(0, 10) === dayKey && (LEGACY_CANDIDATE_STAGES[h.stage] || h.stage) === 'Joined')).map(c => c.name).join(', ') : count;
         row[`${day} Target`] = manual.target ?? (metric === TA_METRICS[0] ? 4 : undefined);
         row[`${day} Achievement`] = manual.achievement;
         if (metric === TA_METRICS[0]) row[`${day} Target Ratio`] = Number(row[`${day} Target`]) > 0 ? `${Math.round(count / Number(row[`${day} Target`]) * 100)}%` : '';
@@ -2199,7 +2252,9 @@ app.post('/api/clients/bulk-delete', asyncRoute(async (req, res) => {
   const selected = new Set(ids), db = load();
   const deletedClients = db.clients.filter(client => selected.has(client.id));
   if (!deletedClients.length) return res.json({ deleted: 0 });
-  deletedClients.forEach(client => log(db, client.id, 'deleted', 'Client record deleted'));
+  deletedClients.forEach(client => log(db, client.id, 'deleted', 'Client record deleted', {
+    changes: Object.entries(clientAuditSnapshot(client)).map(([field, before]) => ({ field, label: CLIENT_AUDIT_LABELS[field] || field, before }))
+  }));
   db.clients = db.clients.filter(client => !selected.has(client.id));
   db.tasks = db.tasks.filter(task => !selected.has(task.clientId));
   db.deals.forEach(deal => { if (selected.has(deal.clientId)) deal.clientId = ''; });
@@ -2212,7 +2267,9 @@ app.delete('/api/clients/:id', (req, res) => {
   const db = load();
   const client = db.clients.find(x => x.id === req.params.id);
   if (!client) return res.status(404).json({ error: 'not found' });
-  log(db, client.id, 'deleted', 'Client record deleted');
+  log(db, client.id, 'deleted', 'Client record deleted', {
+    changes: Object.entries(clientAuditSnapshot(client)).map(([field, before]) => ({ field, label: CLIENT_AUDIT_LABELS[field] || field, before }))
+  });
   db.clients = db.clients.filter(x => x.id !== req.params.id);
   db.tasks = db.tasks.filter(t => t.clientId !== req.params.id);
   db.deals.forEach(d => {
@@ -2235,14 +2292,25 @@ app.get('/api/history', (req, res) => {
   const db = load(['clients', 'activities']);
   const query = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
   const type = typeof req.query.type === 'string' ? req.query.type : '';
+  const fromAt = typeof req.query.from === 'string' ? Date.parse(req.query.from) : NaN;
+  const toAt = typeof req.query.to === 'string' ? Date.parse(req.query.to) : NaN;
   const limitValue = Number.parseInt(req.query.limit, 10);
-  const limit = Number.isInteger(limitValue) ? Math.min(500, Math.max(1, limitValue)) : 100;
+  const limit = Number.isInteger(limitValue) ? Math.min(10000, Math.max(1, limitValue)) : 100;
   const clientsById = new Map(db.clients.map(client => [client.id, client]));
-  const activities = db.activities
+  const dayActivities = db.activities
     .map(activity => ({
       ...activity,
       clientName: activity.clientName || clientsById.get(activity.clientId)?.name || 'Deleted client'
     }))
+    .filter(activity => {
+      const at = Date.parse(activity.at || '');
+      return (!Number.isFinite(fromAt) || at >= fromAt) && (!Number.isFinite(toAt) || at < toAt);
+    });
+  const summary = dayActivities.reduce((counts, activity) => {
+    counts[activity.type] = (counts[activity.type] || 0) + 1;
+    return counts;
+  }, {});
+  const activities = dayActivities
     .filter(activity => !type || (type === 'records'
       ? ['created', 'record', 'deleted'].includes(activity.type)
       : activity.type === type))
@@ -2251,7 +2319,7 @@ app.get('/api/history', (req, res) => {
       ...(activity.details?.changes || []).flatMap(change => [change.label, change.before, change.after])
     ].some(value => String(value ?? '').toLowerCase().includes(query)))
     .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
-  res.json({ activities: activities.slice(0, limit), total: activities.length, limit });
+  res.json({ activities: activities.slice(0, limit), total: activities.length, limit, summary });
 });
 
 app.get('/api/notifications', (req, res) => {
@@ -2935,6 +3003,24 @@ app.get('/api/mail/audience/:key', (req, res) => {
   const byStage = Object.fromEntries(STAGES.filter(stage => !['onboarded', 'rejected'].includes(stage)).map(stage => [stage, 0]));
   eligible.forEach(client => { byStage[mailStage(client)]++; });
   res.json({ count: eligible.length, byStage });
+});
+
+// The selected-client mail dialog and Mass Mailing share this sending setup.
+// Expose only readiness and the visible sender address, never provider secrets.
+app.get('/api/mail/status', (req, res) => {
+  const smtp = load().settings.smtp || {};
+  const gmail = gmailConfigured();
+  const smtpReady = Boolean(smtp.host && smtp.user && smtp.pass);
+  const resend = Boolean((process.env.RESEND_API_KEY || '').trim());
+  const configured = gmail || smtpReady || resend;
+  const from = gmail
+    ? ((process.env.GMAIL_FROM || '').trim() || 'contact@righthead.in')
+    : smtpReady
+      ? (smtp.from || smtp.user)
+      : resend
+        ? ((process.env.RESEND_FROM_EMAIL || '').trim() || '')
+        : '';
+  res.json({ configured, from, method: gmail ? 'Gmail' : smtpReady ? 'SMTP' : resend ? 'Resend' : '' });
 });
 
 app.get('/api/campaigns', (req, res) => {
@@ -3926,7 +4012,12 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
   const useGmail = gmailConfigured();
   const resendConfigured = Boolean((process.env.RESEND_API_KEY || '').trim());
   const configured = useGmail || smtpConfigured || resendConfigured;
-  const simulate = dryRun === true || !configured;
+  if (!configured && dryRun !== true) {
+    return res.status(503).json({
+      error: 'Email was not sent. Configure SMTP in CRM Settings (host, username, password/app password, and From address), then use Save & Test Connection.'
+    });
+  }
+  const simulate = dryRun === true;
   const transporter = smtpConfigured && !useGmail && !simulate ? buildTransport(s) : null;
 
   massMailInProgress = true;

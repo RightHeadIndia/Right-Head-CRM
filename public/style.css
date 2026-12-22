@@ -1502,6 +1502,20 @@ td a:hover {
   gap: 12px;
 }
 
+.today-activity-panel { border-top-color: var(--blue); }
+.today-activity-head { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; margin-bottom:14px; }
+.today-activity-head h2 { margin:0; font-size:20px; }
+.today-activity-head p { margin:5px 0 0; color:var(--muted); font-size:13px; }
+.today-activity-head .toolbar { margin:0; }
+.today-activity-date { display:grid; gap:4px; color:var(--muted); font-size:11px; }
+.today-activity-date input { min-width:150px; padding:0 9px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); }
+.today-activity-summary { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px; }
+.today-activity-summary span { padding:7px 10px; border:1px solid var(--line-subtle); border-radius:8px; background:var(--bg); color:var(--ink-secondary); font-size:12px; }
+.today-activity-summary b { margin-right:4px; color:var(--blue); }
+.history-mail-summary { color:var(--ink-secondary); font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
+.history-mail-summary details { margin-top:8px; }
+@media (max-width:720px) { .today-activity-head { flex-direction:column; } .today-activity-head .toolbar { width:100%; } }
+
 .history-entry {
   min-width: 0;
   padding: 16px 18px;

@@ -233,7 +233,7 @@ const PAGES = {
   tasks: { title: 'Tasks', icon: '&#9745;' },
   deals: { title: 'Deals Pipeline', icon: '&#36;' },
   reports: { title: 'Reports', icon: '&#9636;' },
-  history: { title: 'History', icon: '&#8635;' },
+  history: { title: "Today's Activity", icon: '&#8635;' },
   mail: { title: 'Mass Mailing', icon: '&#9993;' },
   templates: { title: 'Email Templates', icon: '&#9998;' },
   assistant: { title: 'AI Assistant', icon: '&#10024;' },
@@ -527,21 +527,23 @@ function renderList() {
     <select id="followUpF" aria-label="Filter by follow-up" onchange="renderList()"><option value="">Follow-up: any</option><option value="set" ${followUp === 'set' ? 'selected' : ''}>Follow-up set</option><option value="none" ${followUp === 'none' ? 'selected' : ''}>No follow-up</option><option value="overdue" ${followUp === 'overdue' ? 'selected' : ''}>Overdue</option><option value="today" ${followUp === 'today' ? 'selected' : ''}>Due today</option></select>
     <label class="client-date-filter">Date Added<input id="dateAddedF" type="date" aria-label="Date added" value="${esc(dateAdded)}" onchange="setClientDateFilter(this.value)"></label>
     <button class="btn small" type="button" onclick="clearClientFilters()">Clear filters</button></div>` : '';
-  if (stage) rows = rows.filter(c => (Object.hasOwn(STAGES, c.stage) ? c.stage : 'new') === stage);
-  if (communication === 'contacted_group') rows = rows.filter(isClientContacted);
-  else if (communication === 'interested_group') rows = rows.filter(isClientInterested);
-  else if (communication === 'not_interested_group') rows = rows.filter(isClientNotInterested);
-  else if (communication) rows = rows.filter(c => clientCommunicationStatus(c) === communication);
-  if (emailShared) rows = rows.filter(c => Boolean(c.emailShared) === (emailShared === 'true'));
-  if (credentialsShared) rows = rows.filter(c => Boolean(c.credentialsShared) === (credentialsShared === 'true'));
-  if (dateAdded) rows = rows.filter(c => clientDateAdded(c) === dateAdded);
-  if (followUp === 'set') rows = rows.filter(c => Boolean(c.followUp));
-  if (followUp === 'none') rows = rows.filter(c => !c.followUp);
-  if (followUp === 'overdue' || followUp === 'today') rows = rows.filter(c => {
-    if (!c.followUp || ['onboarded', 'rejected'].includes(c.stage)) return false;
-    const due = new Date(c.followUp), now = new Date();
-    return followUp === 'overdue' ? due < new Date(now.getFullYear(), now.getMonth(), now.getDate()) : due >= new Date(now.getFullYear(), now.getMonth(), now.getDate()) && due < new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  });
+  if (isClientList) {
+    if (stage) rows = rows.filter(c => (Object.hasOwn(STAGES, c.stage) ? c.stage : 'new') === stage);
+    if (communication === 'contacted_group') rows = rows.filter(isClientContacted);
+    else if (communication === 'interested_group') rows = rows.filter(isClientInterested);
+    else if (communication === 'not_interested_group') rows = rows.filter(isClientNotInterested);
+    else if (communication) rows = rows.filter(c => clientCommunicationStatus(c) === communication);
+    if (emailShared) rows = rows.filter(c => Boolean(c.emailShared) === (emailShared === 'true'));
+    if (credentialsShared) rows = rows.filter(c => Boolean(c.credentialsShared) === (credentialsShared === 'true'));
+    if (dateAdded) rows = rows.filter(c => clientDateAdded(c) === dateAdded);
+    if (followUp === 'set') rows = rows.filter(c => Boolean(c.followUp));
+    if (followUp === 'none') rows = rows.filter(c => !c.followUp);
+    if (followUp === 'overdue' || followUp === 'today') rows = rows.filter(c => {
+      if (!c.followUp || ['onboarded', 'rejected'].includes(c.stage)) return false;
+      const due = new Date(c.followUp), now = new Date();
+      return followUp === 'overdue' ? due < new Date(now.getFullYear(), now.getMonth(), now.getDate()) : due >= new Date(now.getFullYear(), now.getMonth(), now.getDate()) && due < new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    });
+  }
   const total = rows.length;
   rows = rows.slice(0, listLimit);
   renderedClientIds = rows.map(client => client.id);
@@ -748,8 +750,11 @@ async function quick(id, patch) {
     await refresh(); render();
   }
 }
-let historyType = 'records';
-let historyLimit = 100;
+let historyType = '';
+// A single day can contain more than the usual first page of events. Load the
+// full daily activity window up front so the overview counts and timeline agree.
+let historyLimit = 10000;
+let historyDate = toDateInput(new Date());
 function historyValue(value) {
   if (Array.isArray(value)) return value.join(', ') || '—';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
@@ -798,8 +803,21 @@ function formatClientActivity(a) {
 }
 async function renderHistory() {
   const query = $('#search').value.trim();
-  const result = await api(`/history?limit=${historyLimit}&type=${encodeURIComponent(historyType)}&q=${encodeURIComponent(query)}`);
+  const [year, month, day] = historyDate.split('-').map(Number);
+  const from = new Date(year, month - 1, day).toISOString();
+  const to = new Date(year, month - 1, day + 1).toISOString();
+  const result = await api(`/history?limit=${historyLimit}&type=${encodeURIComponent(historyType)}&q=${encodeURIComponent(query)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+  // Older running server processes may not return the summary field yet. The
+  // activity list is still the same day-wide event stream, so use it as a
+  // fallback instead of rendering misleading zeroes.
+  const daySummary = result.summary || result.activities.reduce((counts, activity) => {
+    counts[activity.type] = (counts[activity.type] || 0) + 1;
+    return counts;
+  }, {});
+  const countType = type => Number(daySummary[type] || 0);
+  const totalDayActions = Object.values(daySummary).reduce((sum, count) => sum + Number(count || 0), 0);
   const recordValues = activity => {
+    if (activity.type === 'mail') return `<div class="history-mail-summary"><b>To:</b> ${esc(activity.emailAddress || 'Address not recorded')}${activity.emailSubject ? `<br><b>Subject:</b> ${esc(activity.emailSubject)}` : ''}${activity.deliveryStatus ? `<br><b>Delivery:</b> ${esc(activity.deliveryStatus)}` : ''}${activity.emailBody ? `<details><summary>View sent message</summary><div>${esc(activity.emailBody)}</div></details>` : ''}</div>`;
     const changes = activity.details?.changes || [];
     if (!changes.length) return `<div class="history-note">${esc(activity.note || '')}</div>`;
     return `<div class="history-changes">${changes.map(change => {
@@ -808,21 +826,29 @@ async function renderHistory() {
       return `<div class="history-change"><b>${esc(change.label || change.field)}</b><span>${before === null ? esc(after) : `${esc(before)} <span aria-hidden="true">&rarr;</span> ${esc(after)}`}</span></div>`;
     }).join('')}</div>`;
   };
-  $('#view').innerHTML = `<div class="toolbar">
-    <select aria-label="History event filter" onchange="historyType=this.value;historyLimit=100;renderHistory()">
-      <option value="records" ${historyType === 'records' ? 'selected' : ''}>Record changes</option>
+  $('#view').innerHTML = `<section class="panel today-activity-panel">
+    <div class="today-activity-head"><div><h2>${historyDate === toDateInput(new Date()) ? "Today's activity" : `Activity on ${esc(new Date(year, month - 1, day).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' }))}`}</h2><p>Complete daily log of client additions, field changes, emails and messages, calls, replies, and reminders.</p></div><div class="toolbar"><label class="today-activity-date">Activity date<input type="date" id="historyDate" value="${esc(historyDate)}" onchange="historyDate=this.value;historyLimit=10000;renderHistory()"></label>
+    <select aria-label="Activity type" onchange="historyType=this.value;historyLimit=10000;renderHistory()">
       <option value="" ${historyType === '' ? 'selected' : ''}>All activity</option>
+      <option value="records" ${historyType === 'records' ? 'selected' : ''}>Record changes</option>
+      <option value="mail" ${historyType === 'mail' ? 'selected' : ''}>Emails</option>
+      <option value="call" ${historyType === 'call' ? 'selected' : ''}>Calls</option>
+      <option value="reply" ${historyType === 'reply' ? 'selected' : ''}>Replies</option>
+      <option value="note" ${historyType === 'note' ? 'selected' : ''}>Notes</option>
+      <option value="task" ${historyType === 'task' ? 'selected' : ''}>Reminders</option>
+      <option value="whatsapp" ${historyType === 'whatsapp' ? 'selected' : ''}>WhatsApp</option>
+      <option value="linkedin" ${historyType === 'linkedin' ? 'selected' : ''}>LinkedIn</option>
     </select>
-    <span class="history-count">${result.total} event(s)</span>
-  </div>
+    <span class="history-count">${result.total} matching activities</span></div></div>
+    <div class="today-activity-summary"><span><b>${totalDayActions}</b> total actions</span><span><b>${countType('created')}</b> clients added</span><span><b>${countType('mail')}</b> emails shared</span><span><b>${countType('call')}</b> calls</span></div>
   <div class="history-list">${result.activities.map(activity => `<article class="history-entry">
     <div class="history-meta"><time datetime="${esc(activity.at)}">${new Date(activity.at).toLocaleString([], { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</time><span class="badge history-badge">${esc(historyEventName(activity.type))}</span></div>
     <h3>${clients.some(client => client.id === activity.clientId)
       ? `<button class="history-client-link" onclick="openClient('${esc(activity.clientId)}')">${esc(activity.clientName)}</button>`
       : esc(activity.clientName)}</h3>
     ${recordValues(activity)}
-  </article>`).join('') || '<div class="empty">No history events match your search.</div>'}</div>
-  ${result.activities.length < result.total && result.limit < 500 ? `<div class="actions" style="justify-content:center"><button class="btn" onclick="historyLimit=Math.min(500,historyLimit+100);renderHistory()">Load older events</button></div>` : result.total > 500 ? '<div class="empty">Showing up to 500 matching events.</div>' : ''}`;
+  </article>`).join('') || '<div class="empty">No activity recorded for this date.</div>'}</div></section>
+  ${result.total > result.activities.length ? '<div class="empty">This day has more than 10,000 recorded activities. Use the activity type filter or search to narrow the list.</div>' : ''}`;
 }
 async function logCall(id, event) {
   // Let the browser launch the phone app immediately, and log the attempt in CRM.
@@ -987,9 +1013,12 @@ async function renderMail() {
   ]);
   mailTpls = templates;
   settings = nextSettings;
-  const smtpOk = Boolean(settings.smtp.host && settings.smtp.user && settings.smtp.pass);
+  let mailStatus = { configured: Boolean(settings.smtp?.host && settings.smtp?.user && settings.smtp?.pass), from: settings.smtp?.from || settings.smtp?.user || '', method: 'SMTP' };
+  try { mailStatus = await api('/mail/status'); } catch { /* allow this page to render before the server restart */ }
   $('#view').innerHTML = `
-  ${smtpOk ? '' : '<div class="note">Email (SMTP) is not configured yet, so campaigns will run in <b>simulation mode</b> (logged but not actually sent). Add SMTP details in Settings.</div>'}
+  <div class="note">${mailStatus.configured
+    ? `Connected sender: <b>${esc(mailStatus.from || 'Configured sender')}</b> via ${esc(mailStatus.method || 'email provider')}. Mass Mailing and selected-client email use this same connection. <button class="btn small" onclick="go('settings')">Email settings</button>`
+    : `Email sending is not configured. Connect a provider in Settings before sending. <button class="btn small" onclick="go('settings')">Set up email</button>`}</div>
   <div class="grid cols">
     <div class="panel"><h3>New campaign</h3>
       <div class="note"><b>Email workflow:</b> Choose an audience below. For a group, select individual client email addresses; the CRM sends a separate email to each address (not a shared CC). Use a regular campaign for one shared message, due reminders for different messages by client stage, numbered reminders for different messages by each recipient’s next follow-up number, or a sequence for five custom emails sent 48 hours apart. Numbered reminders show a preview of who is due and who will be skipped.</div>
@@ -1034,7 +1063,7 @@ async function renderMail() {
         <div class="empty">Edit each email separately below or choose a saved template for each step. The first sends when you select Start; the next four send every 48 hours. Clients who don’t reply or onboard are moved to Red Zone 2 days after the final follow-up.</div>
         <div id="sequenceEditor" class="full"></div>
       </div>
-      <div class="actions"><button id="m_save_template" class="btn" onclick="saveAsTemplate()">Save as template</button><button id="mailSendBtn" class="btn primary" onclick="sendMail()">Send campaign</button></div>
+      <div class="actions"><button id="m_save_template" class="btn" onclick="saveAsTemplate()">Save as template</button><button id="mailSendBtn" class="btn primary" ${mailStatus.configured ? '' : 'disabled'} onclick="sendMail()">Send campaign</button></div>
     </div>
     <div class="panel"><h3>Campaign history</h3>
       ${camps.map(m => `<div class="item"><b>${esc(m.subject)}</b><small>${fmt(m.at)} · audience: ${esc(m.audience)} · ${m.type === 'sequence' ? `${m.sent || 0} email(s), ${m.total} leads · ${m.recipients?.filter(r => r.status === 'awaiting_outcome').length || 0} awaiting final response · ` : `${m.sent}/${m.total} sent · `}${m.simulated ? 'simulation mode · ' : ''}Status: ${esc(m.status)}${m.nextRunAt ? ` · next run ${fmt(m.nextRunAt)}` : ''}${m.failed ? ` · ${m.failed} failed` : ''}${m.errors?.filter(error => String(error).includes('Address problem:')).length ? ` · <b style="color:#dc2626">${m.errors.filter(error => String(error).includes('Address problem:')).length} address problem(s)</b>` : ''}${m.skipped ? ` · ${m.skipped} skipped` : ''}${m.recipients?.filter(r => r.status === 'review').length ? ` · ${m.recipients.filter(r => r.status === 'review').length} uncertain delivery(ies)` : ''}</small>
@@ -1420,6 +1449,8 @@ async function openBulkSendMailModal() {
   if (!mailTpls || !mailTpls.length) {
     try { mailTpls = await api('/templates'); } catch { mailTpls = []; }
   }
+  let mailStatus = { configured: false, from: '', method: '' };
+  try { mailStatus = await api('/mail/status'); } catch { /* the send endpoint still reports provider errors */ }
 
   const recipientRows = recipients.map(r =>
     `<label class="bulk-mail-recipient">
@@ -1438,6 +1469,9 @@ async function openBulkSendMailModal() {
   <div style="background:var(--grey-bg,#f8fafc);border:1px solid var(--border,#e2e8f0);padding:10px 14px;border-radius:var(--radius,8px);margin-bottom:14px;font-size:13px;display:flex;gap:16px;flex-wrap:wrap">
     <div><b>Recipients:</b> ${recipients.length} email address(es) — each gets a separate email (no shared recipient list)</div>
   </div>
+  <div class="note" style="margin-bottom:14px">${mailStatus.configured
+    ? `Connected to ${esc(mailStatus.method || 'email')} · sending from <b>${esc(mailStatus.from || 'configured sender')}</b>. This uses the same mail connection as Mass Mailing.`
+    : `Email sending is not configured yet. Connect the sender in Settings before sending. <button class="btn small" type="button" onclick="closeModal();go('settings')">Open email settings</button>`}</div>
   <div class="form" style="display:block">
     <div style="margin:8px 0"><b>Recipient email addresses:</b></div>
     <div class="bulk-mail-recipient-list">${recipientRows}</div>
@@ -1466,7 +1500,7 @@ async function openBulkSendMailModal() {
   <div id="bsm_progress" class="empty" style="display:none;margin-bottom:12px"></div>
   <div class="actions">
     <button class="btn" onclick="closeModal()">Cancel</button>
-    <button id="bsm_sendBtn" class="btn primary" onclick="sendBulkMail(${JSON.stringify(recipients.map(r => ({ clientId: r.clientId, email: r.email })))})">Send Mail to ${recipients.length}</button>
+    <button id="bsm_sendBtn" class="btn primary" ${mailStatus.configured ? '' : 'disabled'} onclick="sendBulkMail(${JSON.stringify(recipients.map(r => ({ clientId: r.clientId, email: r.email })))})">Send Mail to ${recipients.length}</button>
   </div>
   </div>`;
   const fileInput = $('#bsm_files'), fileNote = $('#bsm_files_note');
@@ -1555,7 +1589,7 @@ async function sendBulkMail(recipientsArg) {
     if (progress) progress.style.display = 'none';
     toast(e.message || 'Unknown error');
   } finally {
-    if (btn && !btn.disabled) btn.disabled = false;
+    if (btn) { btn.disabled = false; btn.textContent = `Send Mail to ${total}`; }
   }
 }
 
@@ -1574,7 +1608,7 @@ async function renderSettings() {
     <div class="panel">
       <h3>
         <span>✉️ Email (SMTP) Outreach</span>
-        <span class="badge ${smtpConfigured ? 'b-onboarded' : 'b-contacted'}">${smtpConfigured ? 'SMTP Active' : 'Simulation Mode'}</span>
+        <span class="badge ${smtpConfigured ? 'b-onboarded' : 'b-contacted'}">${smtpConfigured ? 'SMTP Active' : 'Setup needed'}</span>
       </h3>
       <div class="form">
         <div><label>SMTP Host</label><input id="s_host" value="${esc(s.host)}" placeholder="smtp.gmail.com"></div>
@@ -1585,7 +1619,7 @@ async function renderSettings() {
         <div class="full"><label>Connection Type</label><select id="s_secure"><option value="false" ${s.secure ? '' : 'selected'}>No (STARTTLS, port 587)</option><option value="true" ${s.secure ? 'selected' : ''}>Yes (port 465)</option></select></div>
       </div>
       <div style="background:var(--grey-bg);padding:10px 12px;border-radius:var(--radius-md);margin-top:12px;border:1px solid var(--line);font-size:12px;color:var(--muted);line-height:1.45">
-        ${smtpConfigured ? 'Outgoing mail server is configured.' : 'When unconfigured, mass emails run in <b>simulation mode</b> (logged safely without sending).'}
+        ${smtpConfigured ? 'Outgoing mail server is configured.' : 'Email will not be sent until you enter your provider SMTP details and successfully test the connection.'}
       </div>
       <div class="actions">
         <button class="btn primary" onclick="saveSettings()">Save Email Settings</button>
