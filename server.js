@@ -4212,6 +4212,8 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
             type: 'mail',
             note: `${mailFields?.isFollowUp ? `Follow-up #${mailFields.followUpNumber}: ` : ''}Mass mail to ${c.mailTo}: ${personalizedSubject}${simulate ? ' (simulated)' : ''}`,
             deliveryStatus: simulate ? 'simulated' : 'accepted',
+            massMail: true,
+            campaignId: camp.id,
             at,
             ...mailFields
           });

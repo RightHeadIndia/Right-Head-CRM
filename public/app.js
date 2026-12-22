@@ -472,23 +472,24 @@ async function renderDashboard() {
   </div>
   ${communicationSummaryCard({ contacted: d.communicationSummary?.contacted ?? 0, interested: d.communicationSummary?.interested ?? 0, notInterested: d.communicationSummary?.notInterested ?? 0, connectLater: d.communicationSummary?.connectLater ?? 0 })}
   <div class="grid cols">
-    <div class="panel"><h3>Communication Status <a onclick="openClientsWithFilter({dateAdded:'${dateFilterParam}'})">view all</a></h3>
+    <div class="panel dash-card"><h3>Communication Status <a onclick="openClientsWithFilter({dateAdded:'${dateFilterParam}'})">view all</a></h3>
       ${Object.keys(COMMUNICATION).map(k => { const count = Number(d.communication?.[k] || 0); return `<div class="bar clickable" onclick="openClientsWithFilter({communication:'${k}'${dateFilterParam ? `,dateAdded:'${dateFilterParam}'` : ''}})"><label>${COMMUNICATION[k]}</label><div class="track"><div class="fill" style="width:${count / maxCommunication * 100}%"></div></div><b>${count}</b></div>`; }).join('')}
     </div>
-    <div class="panel amber"><h3>Follow-up Reminders <a onclick="go('followups')">view all</a></h3>
-      ${listItems(d.reminders, c => `<span class="${isLate(c.followUp) ? 'late' : ''}">${isLate(c.followUp) ? 'Overdue: ' : 'Today: '}${fmt(c.followUp)}</span> · ${esc(c.phone)}`)}
-      ${d.upcoming?.length ? `<div style="margin-top:12px"><b style="font-size:12px">Upcoming</b>${listItems(d.upcoming, c => `${fmt(c.followUp)} · ${esc(c.phone)}`)}</div>` : ''}
+    <div class="panel amber dash-card dash-followups"><h3><span>Follow-up Reminders <small class="dash-followup-count">${d.overdue + d.dueToday} due</small></span><a onclick="go('followups')">view all</a></h3>
+      ${listItems(d.reminders.slice(0, 4), c => `<span class="${isLate(c.followUp) ? 'late' : ''}">${isLate(c.followUp) ? 'Overdue' : 'Today'} · ${fmt(c.followUp)}</span>${c.phone ? ` · ${esc(c.phone)}` : ''}`)}
+      ${d.reminders.length > 4 ? `<button class="dash-more-link" onclick="go('followups')">View ${d.reminders.length - 4} more due reminders</button>` : ''}
+      ${d.upcoming?.length ? `<div class="dash-upcoming"><b>Coming up</b>${listItems(d.upcoming.slice(0, 2), c => `${fmt(c.followUp)}${c.phone ? ` · ${esc(c.phone)}` : ''}`)}</div>` : ''}
     </div>
-    <div class="panel blue"><h3>Client Replies (Blue) <a onclick="go('replied')">view all</a></h3>
+    <div class="panel blue dash-card"><h3>Client Replies (Blue) <a onclick="go('replied')">view all</a></h3>
       ${listItems(d.replied, c => esc(c.lastReply || 'Client replied').slice(0, 90))}
     </div>
-    <div class="panel green"><h3>Onboarded Clients <a onclick="go('onboarded')">view all</a></h3>
+    <div class="panel green dash-card"><h3>Onboarded Clients <a onclick="go('onboarded')">view all</a></h3>
       ${listItems(d.onboarded, c => `Onboarded ${fmt(c.updatedAt)}`)}
     </div>
-    <div class="panel red"><h3>Red Zone - Said No <a onclick="go('redzone')">view all</a></h3>
+    <div class="panel red dash-card"><h3>Red Zone - Said No <a onclick="go('redzone')">view all</a></h3>
       ${listItems(d.rejected, c => esc(c.notes || 'Not interested').slice(0, 90))}
     </div>
-    <div class="panel"><h3>Mass Mailing <a onclick="go('mail')">open</a></h3>
+    <div class="panel dash-card"><h3>Mass Mailing <a onclick="go('mail')">open</a></h3>
       ${d.campaigns.length ? d.campaigns.map(m => `<div class="item"><b>${esc(m.subject)}</b><small>${fmt(m.at)} · ${m.sent}/${m.total} sent${m.simulated ? ' (simulated)' : ''}${m.failed ? ' · ' + m.failed + ' failed' : ''}${m.skipped ? ' · ' + m.skipped + ' skipped' : ''}${m.status === 'sending' ? ' · sending' : m.status === 'interrupted' ? ' · interrupted' : ''}</small></div>`).join('') : '<div class="empty">No campaigns sent yet.</div>'}
       <div class="actions"><button class="btn primary small" onclick="go('mail')">New campaign</button></div>
     </div>
@@ -676,7 +677,11 @@ async function applyBulkClientStatus() {
   if (communicationStatus) patch.communicationStatus = communicationStatus;
   if (emailShared) patch.emailShared = emailShared === 'true';
   if (credentialsShared) patch.credentialsShared = credentialsShared === 'true';
-  if (followUpInput) patch.followUp = new Date(followUpInput).toISOString();
+  if (followUpInput) {
+    const localFollowUp = new Date(followUpInput);
+    if (!Number.isFinite(localFollowUp.getTime())) return toast('Enter a valid follow-up date and time.');
+    patch.followUp = localFollowUp.toISOString();
+  }
   if ($('#bulkClearFollowUp')?.checked) patch.followUp = '';
   if (location) patch.location = location;
   if ($('#bulkClearLocation')?.checked) patch.location = '';
@@ -751,6 +756,7 @@ async function quick(id, patch) {
   }
 }
 let historyType = '';
+let historyPeriod = 'day';
 // A single day can contain more than the usual first page of events. Load the
 // full daily activity window up front so the overview counts and timeline agree.
 let historyLimit = 10000;
@@ -773,7 +779,7 @@ function formatClientActivity(a) {
   const mailType = a.type === 'mail'
     ? (reminderNumber ? `Reminder #${reminderNumber}` : sequenceReminder ? `Sequence reminder (${sequenceReminder[1]} days)` : 'Initial email')
     : '';
-  const label = a.type === 'mail' && /^Mass mail to /i.test(a.note || '')
+  const label = a.type === 'mail' && (a.massMail || /^Mass mail to /i.test(a.note || '') || /: Mass mail to /i.test(a.note || ''))
     ? `Mass mailing · ${mailType}`
     : mailType || historyEventName(a.type);
   const status = a.deliveryStatus ? ` <span style="color:var(--muted);font-size:11px">· ${esc(a.deliveryStatus)}</span>` : '';
@@ -804,8 +810,21 @@ function formatClientActivity(a) {
 async function renderHistory() {
   const query = $('#search').value.trim();
   const [year, month, day] = historyDate.split('-').map(Number);
-  const from = new Date(year, month - 1, day).toISOString();
-  const to = new Date(year, month - 1, day + 1).toISOString();
+  const anchor = new Date(year, month - 1, day);
+  let start = new Date(anchor), end;
+  if (historyPeriod === 'week') {
+    start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+    end = new Date(start); end.setDate(end.getDate() + 7);
+  } else if (historyPeriod === 'month') {
+    start = new Date(year, month - 1, 1); end = new Date(year, month, 1);
+  } else if (historyPeriod === 'year') {
+    start = new Date(year, 0, 1); end = new Date(year + 1, 0, 1);
+  } else {
+    end = new Date(year, month - 1, day + 1);
+  }
+  const from = start.toISOString();
+  const to = end.toISOString();
+  const periodLabel = historyPeriod === 'day' ? 'day' : historyPeriod === 'week' ? 'week' : historyPeriod;
   const result = await api(`/history?limit=${historyLimit}&type=${encodeURIComponent(historyType)}&q=${encodeURIComponent(query)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
   // Older running server processes may not return the summary field yet. The
   // activity list is still the same day-wide event stream, so use it as a
@@ -827,7 +846,7 @@ async function renderHistory() {
     }).join('')}</div>`;
   };
   $('#view').innerHTML = `<section class="panel today-activity-panel">
-    <div class="today-activity-head"><div><h2>${historyDate === toDateInput(new Date()) ? "Today's activity" : `Activity on ${esc(new Date(year, month - 1, day).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' }))}`}</h2><p>Complete daily log of client additions, field changes, emails and messages, calls, replies, and reminders.</p></div><div class="toolbar"><label class="today-activity-date">Activity date<input type="date" id="historyDate" value="${esc(historyDate)}" onchange="historyDate=this.value;historyLimit=10000;renderHistory()"></label>
+    <div class="today-activity-head"><div><h2>Activity by ${periodLabel}</h2><p>Complete activity log for the selected ${periodLabel}, including client changes, emails, calls, replies, and reminders.</p></div><div class="toolbar"><label>Period<select aria-label="Activity period" onchange="historyPeriod=this.value;historyLimit=10000;renderHistory()"><option value="day" ${historyPeriod === 'day' ? 'selected' : ''}>Day</option><option value="week" ${historyPeriod === 'week' ? 'selected' : ''}>Week</option><option value="month" ${historyPeriod === 'month' ? 'selected' : ''}>Month</option><option value="year" ${historyPeriod === 'year' ? 'selected' : ''}>Year</option></select></label><label class="today-activity-date">${historyPeriod === 'year' ? 'Choose year' : 'Choose date'}<input type="${historyPeriod === 'year' ? 'number' : 'date'}" id="historyDate" ${historyPeriod === 'year' ? `min="2000" max="2100" value="${year}" onchange="historyDate=this.value+'-01-01';historyLimit=10000;renderHistory()"` : `value="${esc(historyDate)}" onchange="historyDate=this.value;historyLimit=10000;renderHistory()"`}></label>
     <select aria-label="Activity type" onchange="historyType=this.value;historyLimit=10000;renderHistory()">
       <option value="" ${historyType === '' ? 'selected' : ''}>All activity</option>
       <option value="records" ${historyType === 'records' ? 'selected' : ''}>Record changes</option>
@@ -848,7 +867,7 @@ async function renderHistory() {
       : esc(activity.clientName)}</h3>
     ${recordValues(activity)}
   </article>`).join('') || '<div class="empty">No activity recorded for this date.</div>'}</div></section>
-  ${result.total > result.activities.length ? '<div class="empty">This day has more than 10,000 recorded activities. Use the activity type filter or search to narrow the list.</div>' : ''}`;
+  ${result.total > result.activities.length ? `<div class="empty">This ${periodLabel} has more than 10,000 recorded activities. Use the activity type filter or search to narrow the list.</div>` : ''}`;
 }
 async function logCall(id, event) {
   // Let the browser launch the phone app immediately, and log the attempt in CRM.

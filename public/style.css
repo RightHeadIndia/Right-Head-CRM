@@ -2435,3 +2435,27 @@ td select { font-size: 14.5px; }
 .client-column-resizer:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 body.resizing-client-column { cursor: col-resize; user-select: none; }
 .client-filter-row .client-date-filter { display:grid; min-width:0; gap:4px; color:var(--muted); font-size:12px; font-weight:600; }
+
+/* Dashboard cards stay compact while keeping their accent easy to scan. */
+.dash-card {
+  position: relative;
+  padding: 17px 19px;
+  border-top-width: 3px;
+  background: linear-gradient(145deg, var(--card), color-mix(in srgb, var(--card) 94%, var(--blue) 6%));
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .055);
+}
+.dash-card:hover { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(15, 23, 42, .09); }
+.dash-card h3 { margin-bottom: 9px; }
+.dash-card .item { padding: 7px 8px; font-size: 12.5px; line-height: 1.35; }
+.dash-card .item small { margin-top: 2px; font-size: 11.5px; }
+.dash-followups h3 > span { display:flex; align-items:center; gap:8px; }
+.dash-followup-count { padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--amber) 14%, var(--card)); color: var(--amber); font-size: 10.5px; font-weight: 700; }
+.dash-more-link { margin: 6px 0 0 8px; padding: 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 11.5px; font-weight: 700; cursor:pointer; }
+.dash-upcoming { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--line-subtle); }
+.dash-upcoming > b { display:block; padding: 0 8px 3px; color:var(--muted); font-size:10.5px; letter-spacing:.04em; text-transform:uppercase; }
+.stats .stat { min-height: 92px; padding: 17px 19px; border-top-width: 3px; background: linear-gradient(135deg, var(--card), color-mix(in srgb, var(--card) 91%, var(--blue) 9%)); box-shadow: 0 7px 20px rgba(15, 23, 42, .05); }
+.stats .stat.amber { background:linear-gradient(135deg,var(--card),color-mix(in srgb,var(--card) 88%,var(--amber) 12%)); }
+.stats .stat.blue { background:linear-gradient(135deg,var(--card),color-mix(in srgb,var(--card) 88%,var(--blue) 12%)); }
+.stats .stat.green { background:linear-gradient(135deg,var(--card),color-mix(in srgb,var(--card) 88%,var(--green) 12%)); }
+.stats .stat.red { background:linear-gradient(135deg,var(--card),color-mix(in srgb,var(--card) 88%,var(--red) 12%)); }
+.stats .stat:hover { transform:translateY(-3px); box-shadow:0 13px 28px rgba(15,23,42,.1); }
