@@ -826,7 +826,12 @@ function applyClientUpdate(db, client, patch) {
 }
 
 // Migrate legacy statuses and recover interrupted campaigns during startup.
-const startupDb = load();
+// Another CRM process may update a client or campaign while this instance is
+// starting. Re-read the latest snapshot and retry the idempotent migration if
+// PostgreSQL reports an optimistic concurrency conflict.
+async function migrateStartupData() {
+  for (let attempt = 0; attempt < 5; attempt++) {
+const startupDb = await loadFresh();
 let startupDataChanged = false;
 for (const client of startupDb.clients) {
   if (client.callStatus === 'email_shared') {
@@ -895,10 +900,18 @@ for (const campaign of startupDb.campaigns) {
     campaign.updatedAt = now(); startupDataChanged = true;
   }
 }
-if (startupDataChanged) {
+if (!startupDataChanged) return;
+try {
   save(startupDb);
   if (usingPostgres) await flush(database);
+  return;
+} catch (error) {
+  if (error?.code !== 'CRM_CONCURRENT_UPDATE' || attempt === 4) throw error;
+  await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)));
 }
+  }
+}
+await migrateStartupData();
 
 app.get('/api/backup', asyncRoute(async (req, res) => {
   let backupFile = '';
@@ -2966,7 +2979,7 @@ function mailStage(client) {
 }
 
 function audience(db, audienceKey) {
-  let list = db.clients.filter(c => emailAddresses(c).length && (audienceKey === 'rejected' || c.stage !== 'rejected') && !c.optedOut && !['opted_out', 'not_interested'].includes(c.communicationStatus) && !isFinalReminderPending(c));
+  let list = db.clients.filter(c => emailAddresses(c).length && (audienceKey === 'rejected' || c.stage !== 'rejected') && !c.optedOut && c.communicationStatus !== 'opted_out' && !isFinalReminderPending(c));
   if (audienceKey === 'all' || audienceKey === 'selected') return list;
   if (audienceKey === 'due_followups') {
     return list.filter(followUpDueToday);
@@ -3468,7 +3481,12 @@ function mailThreadContext(db, clientId, email) {
   const references = [...new Set([...priorReferences, ...(latestThreaded?.messageId ? [latestThreaded.messageId] : [])])].slice(-20);
   return {
     hasHistory: messages.length > 0,
-    nextFollowUpNumber: messages.length,
+    nextFollowUpNumber: messages.length
+      ? Math.max(messages.length, ...messages.map(activity => {
+        const recordedNumber = Number(activity.followUpNumber) || Number((activity.note || '').match(/follow-up #([1-4])/i)?.[1]) || 0;
+        return recordedNumber ? recordedNumber + 1 : 0;
+      }))
+      : 0,
     threadSubject: subject.replace(/^(?:\s*re:\s*)+/i, '').trim(),
     threadKey,
     messageId: latestThreaded?.messageId || '',
@@ -3478,26 +3496,25 @@ function mailThreadContext(db, clientId, email) {
 }
 function numberedFollowUpStatus(db, client, email, configuredMessages) {
   const context = mailThreadContext(db, client.id, email);
+  const nextFollowUpNumber = context.hasHistory ? context.nextFollowUpNumber : 1;
   const latestMail = db.activities
     .filter(activity => activity.clientId === client.id && activity.type === 'mail' && sameEmail(emailFromMailActivity(activity, db), email))
     .sort((a, b) => b.at.localeCompare(a.at))[0];
   let reason = '';
-  if (client.communicationStatus === 'not_interested') reason = 'not interested in communication';
-  else if (client.optedOut || client.communicationStatus === 'opted_out') reason = 'opted out';
+  if (client.optedOut || client.communicationStatus === 'opted_out') reason = 'opted out';
   else if (client.communicationStatus === 'replied' || client.stage === 'replied') reason = 'client replied';
   else if (latestMail && hasReplyAfter(db, client.id, latestMail.at)) reason = 'client replied to the last email';
   else if (['onboarded', 'rejected'].includes(client.stage)) reason = 'client is in a closed stage';
-  else if (!context.hasHistory) reason = 'no previous email thread';
-  else if (context.nextFollowUpNumber < 1 || context.nextFollowUpNumber > 4) reason = 'no follow-up remains';
-  else if (!configuredMessages[context.nextFollowUpNumber]) reason = `no message configured for reminder #${context.nextFollowUpNumber}`;
+  else if (nextFollowUpNumber < 1 || nextFollowUpNumber > 4) reason = 'no follow-up remains';
+  else if (!configuredMessages[nextFollowUpNumber]) reason = `no message configured for reminder #${nextFollowUpNumber}`;
   else {
     const dueAt = Date.parse(client.followUp || '');
     if (!Number.isFinite(dueAt)) reason = 'no follow-up date is scheduled';
-    else if (dueAt > Date.now()) reason = 'follow-up is not due yet';
+    else if (!followUpDueToday(client)) reason = 'follow-up is not due yet';
   }
   return {
     email,
-    nextFollowUpNumber: context.hasHistory ? context.nextFollowUpNumber : 0,
+    nextFollowUpNumber,
     dueAt: client.followUp || '',
     eligible: !reason,
     reason
@@ -3519,8 +3536,9 @@ function makeMailThreading(context, messageId, shouldReply = true) {
     ...(replyContext.gmailThreadId ? { gmailThreadId: replyContext.gmailThreadId } : {})
   };
 }
-function mailActivityFields({ email, subject, body = '', context, replyToLast, threading, delivery }) {
+function mailActivityFields({ email, subject, body = '', context, replyToLast, threading, delivery, numberedReminderNumber = 0 }) {
   const isFollowUp = replyToLast && context.hasHistory;
+  const isNumberedReminder = Number.isInteger(numberedReminderNumber) && numberedReminderNumber >= 1 && numberedReminderNumber <= 4;
   const threadSubject = isFollowUp ? context.threadSubject : subject;
   return {
     emailAddress: email,
@@ -3528,8 +3546,8 @@ function mailActivityFields({ email, subject, body = '', context, replyToLast, t
     emailBody: String(body || '').slice(0, 20000),
     threadSubject,
     threadKey: isFollowUp && context.threadKey ? context.threadKey : threading.messageId,
-    followUpNumber: isFollowUp ? context.nextFollowUpNumber : 0,
-    isFollowUp,
+    followUpNumber: isNumberedReminder ? numberedReminderNumber : isFollowUp ? context.nextFollowUpNumber : 0,
+    isFollowUp: isFollowUp || isNumberedReminder,
     messageId: delivery ? (delivery.rfcMessageId || threading.messageId) : '',
     providerMessageId: delivery?.id || '',
     gmailThreadId: delivery?.threadId || (isFollowUp ? context.gmailThreadId : ''),
@@ -3789,7 +3807,6 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
   const availableEmails = emailAddresses(c);
   const email = requestedEmail === undefined ? availableEmails[0] : typeof requestedEmail === 'string' ? requestedEmail.trim() : '';
   if (!email || !availableEmails.some(address => sameEmail(address, email))) return res.status(400).json({ error: 'choose an email address saved for this client' });
-  if (c.communicationStatus === 'not_interested') return res.status(409).json({ error: 'this client is marked not interested in communication' });
   if (c.optedOut || c.communicationStatus === 'opted_out') return res.status(409).json({ error: 'this client opted out of email' });
 
   if (typeof subject !== 'string' || typeof body !== 'string' ||
@@ -3809,7 +3826,6 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
   c = db.clients.find(x => x.id === clientId);
   if (!c) return res.status(404).json({ error: 'client not found' });
   if (!emailAddresses(c).some(address => sameEmail(address, email))) return res.status(409).json({ error: 'This email address is no longer saved for the client.' });
-  if (c.communicationStatus === 'not_interested') return res.status(409).json({ error: 'this client is marked not interested in communication' });
   if (c.optedOut || c.communicationStatus === 'opted_out') return res.status(409).json({ error: 'this client opted out of email' });
   const cleanSubject = subject.replace(/[\r\n]+/g, ' ').trim();
   const threadContext = mailThreadContext(db, c.id, email);
@@ -4087,7 +4103,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
       const stageEligible = key === 'rejected'
         ? recipient?.stage === 'rejected'
         : recipient?.stage !== 'rejected' && (key === 'all' || key === 'selected' || recipient?.stage === key || (key === 'due_followups' && followUpDueToday(recipient) && (!useStageMessages || cleanStageMessages[mailStage(recipient)])));
-      const eligible = recipient && emailAddresses(recipient).some(email => sameEmail(email, c.mailTo)) && !recipient.optedOut && !['opted_out', 'not_interested'].includes(recipient.communicationStatus) && !isFinalReminderPending(recipient) &&
+      const eligible = recipient && emailAddresses(recipient).some(email => sameEmail(email, c.mailTo)) && !recipient.optedOut && recipient.communicationStatus !== 'opted_out' && !isFinalReminderPending(recipient) &&
         stageEligible &&
         (!useNumberedFollowUpMessages || numberedMessage);
 
@@ -4122,7 +4138,10 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
       const message = useNumberedFollowUpMessages
         ? numberedMessage
         : useStageMessages ? cleanStageMessages[mailStage(recipient)] : { subject: cleanSubject, body };
-      const personalizedSubject = isFollowUp ? replySubject(threadContext.threadSubject) : fill(message.subject, { ...recipient, email: c.mailTo });
+      const freshNumberedSubject = `Following up with ${recipient.name || recipient.company || 'you'}`;
+      const personalizedSubject = isFollowUp
+        ? replySubject(threadContext.threadSubject)
+        : fill(message.subject || (useNumberedFollowUpMessages ? freshNumberedSubject : ''), { ...recipient, email: c.mailTo });
 
       try {
         personalizedBody = fill(message.body, { ...recipient, email: c.mailTo });
@@ -4166,13 +4185,15 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
 
           mailFields = mailActivityFields({
             email: c.mailTo, subject: personalizedSubject, body: personalizedBody, context: threadContext,
-            replyToLast, threading, delivery
+            replyToLast, threading, delivery,
+            numberedReminderNumber: useNumberedFollowUpMessages ? followUpStatus.nextFollowUpNumber : 0
           });
           await new Promise(resolve => setTimeout(resolve, 500));
         } else {
           mailFields = mailActivityFields({
             email: c.mailTo, subject: personalizedSubject, body: personalizedBody, context: threadContext,
-            replyToLast, threading, delivery: null
+            replyToLast, threading, delivery: null,
+            numberedReminderNumber: useNumberedFollowUpMessages ? followUpStatus.nextFollowUpNumber : 0
           });
         }
 

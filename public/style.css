@@ -1303,6 +1303,23 @@ td a:hover {
   height: 38px;
 }
 
+.followup-view-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+
+.followup-filter-note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .client-filter-row {
   display: grid;
   flex: 1 0 100%;

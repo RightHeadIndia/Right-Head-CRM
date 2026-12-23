@@ -146,6 +146,15 @@ function initClientTableColumnResizers() {
 }
 const awaitingFinalReminderOutcome = c => Boolean(c.finalReminderAt) && c.stage !== 'replied' && c.stage !== 'onboarded' && c.stage !== 'rejected' && !['replied', 'not_interested'].includes(c.communicationStatus);
 const hasActiveFollowUp = c => c.followUp && !awaitingFinalReminderOutcome(c) && c.stage !== 'onboarded' && c.stage !== 'rejected' && !(c.emailShared && c.credentialsShared);
+const followUpBucket = c => {
+  if (!c.followUp) return '';
+  const due = new Date(c.followUp);
+  if (Number.isNaN(due.getTime())) return '';
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return due < today ? 'overdue' : due < tomorrow ? 'today' : 'upcoming';
+};
 const badge = s => { const stage = Object.hasOwn(STAGES, s) ? s : 'new'; return `<span class="badge b-${stage}">${STAGES[stage].split(' ')[0] === 'Said' ? 'Said No' : STAGES[stage].split(' ')[0]}</span>`; };
 const CLIENT_ACTION_ICONS = {
   open: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>',
@@ -381,6 +390,7 @@ function setClientDateFilter(value) {
   renderList();
 }
 const selectedClientIds = new Set();
+let followUpViewFilter = 'today';
 let renderedClientIds = [];
 let pendingClientFilters = null;
 function go(p) {
@@ -426,6 +436,13 @@ function openProcessingClients() {
     pendingClientFilters.dateTo = dashDateRange.to;
   }
   go('processing');
+}
+function setFollowUpViewFilter(filter) {
+  if (!['today', 'overdue', 'upcoming'].includes(filter)) return;
+  followUpViewFilter = filter;
+  selectedClientIds.clear();
+  listLimit = 200;
+  renderList();
 }
 window.addEventListener('hashchange', () => {
   const nextPage = location.hash.slice(1) || 'dashboard';
@@ -533,6 +550,7 @@ function renderList() {
   if (q) rows = rows.filter(c => [c.name, c.company, c.phone, c.email, ...(c.alternateEmails || []), c.location, c.source, c.notes, c.stage, STAGES[c.stage], clientCommunicationStatus(c), COMMUNICATION[clientCommunicationStatus(c)]]
     .some(value => String(value || '').toLocaleLowerCase().includes(q)));
   rows.sort(cfg.sort || ((a, b) => String(a.createdAt || a.updatedAt || '').localeCompare(String(b.createdAt || b.updatedAt || '')) || String(a.name).localeCompare(String(b.name))));
+  if (page === 'followups') rows = rows.filter(c => followUpBucket(c) === followUpViewFilter);
   const isClientList = page === 'clients' || page === 'calls' || page === 'processing';
   const presetFilters = pendingClientFilters;
   pendingClientFilters = null;
@@ -555,6 +573,7 @@ function renderList() {
     <select id="followUpF" aria-label="Filter by follow-up" onchange="renderList()"><option value="">Follow-up: any</option><option value="set" ${followUp === 'set' ? 'selected' : ''}>Follow-up set</option><option value="none" ${followUp === 'none' ? 'selected' : ''}>No follow-up</option><option value="overdue" ${followUp === 'overdue' ? 'selected' : ''}>Overdue</option><option value="today" ${followUp === 'today' ? 'selected' : ''}>Due today</option></select>
     <label class="client-date-filter">Date Added<input id="dateAddedF" type="date" aria-label="Date added" value="${esc(dateAdded)}" onchange="setClientDateFilter(this.value)"></label>
     <button class="btn small" type="button" onclick="clearClientFilters()">Clear filters</button></div>` : '';
+  const followUpFilterBar = page === 'followups' ? `<div class="followup-view-filter" role="group" aria-label="Follow-up date filter"><button type="button" class="btn${followUpViewFilter === 'today' ? ' primary' : ''}" aria-pressed="${followUpViewFilter === 'today'}" onclick="setFollowUpViewFilter('today')">Due today (${clients.filter(c => hasActiveFollowUp(c) && followUpBucket(c) === 'today').length})</button><button type="button" class="btn${followUpViewFilter === 'overdue' ? ' primary' : ''}" aria-pressed="${followUpViewFilter === 'overdue'}" onclick="setFollowUpViewFilter('overdue')">Overdue (${clients.filter(c => hasActiveFollowUp(c) && followUpBucket(c) === 'overdue').length})</button><button type="button" class="btn${followUpViewFilter === 'upcoming' ? ' primary' : ''}" aria-pressed="${followUpViewFilter === 'upcoming'}" onclick="setFollowUpViewFilter('upcoming')">Upcoming (${clients.filter(c => hasActiveFollowUp(c) && followUpBucket(c) === 'upcoming').length})</button><span class="followup-filter-note">Select clients below to send them an email.</span></div>` : '';
   if (isClientList) {
     if (stage) rows = rows.filter(c => (Object.hasOwn(STAGES, c.stage) ? c.stage : 'new') === stage);
     const processingFilter = c => c.stage === 'contacted';
@@ -589,7 +608,7 @@ function renderList() {
     connectLater: clients.filter(c => clientCommunicationStatus(c) === 'connect_later').length,
     activeFilter: communication
   }) : '';
-  $('#view').innerHTML = `${listCommSummary}<div class="toolbar">${stageFilter}<span style="color:var(--muted)">${total} record(s)</span>${page === 'clients' ? `<button class="btn" onclick="go('settings')">&#128229; Import clients</button>` + exportBtn('clients') : ''}</div>
+  $('#view').innerHTML = `${listCommSummary}${followUpFilterBar}<div class="toolbar">${stageFilter}<span style="color:var(--muted)">${total} record(s)</span>${page === 'clients' ? `<button class="btn" onclick="go('settings')">&#128229; Import clients</button>` + exportBtn('clients') : ''}</div>
   <div class="bulk-status-toolbar" id="bulkStatusToolbar" hidden>
     <span class="bulk-selected-count" id="bulkSelectedCount"></span>
     <span class="bulk-note">Same values apply to every selected record. Blank fields stay unchanged.</span>
@@ -1055,7 +1074,7 @@ const clientEmailAddresses = c => {
     });
 };
 const mailAddressKey = (id, email) => `${id}\n${email.toLowerCase()}`;
-const canMailClient = c => clientEmailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && !['opted_out', 'not_interested'].includes(c.communicationStatus) && !awaitingFinalReminderOutcome(c);
+const canMailClient = c => clientEmailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && c.communicationStatus !== 'opted_out' && !awaitingFinalReminderOutcome(c);
 
 async function renderMail() {
   const [camps, templates, nextSettings] = await Promise.all([
@@ -1083,6 +1102,7 @@ async function renderMail() {
       <div id="m_cnt" class="empty"></div>
       <div id="m_redzone_note" class="note" style="display:none">Red Zone clients are included only when explicitly selected. Opted-out and not-interested clients remain excluded. Sequences and follow-up reminders are not available for this audience.</div>
       <div id="m_selection" style="display:none">
+        <div id="m_selection_context" class="note">Choose the saved email addresses to receive this campaign.</div>
         <label style="margin-top:8px;display:block">Filter by stage</label>
         <select id="m_client_stage" onchange="mailSelectionStage=this.value;mailChoiceLimit=100;renderMailSelection()"><option value="">All stages</option>${Object.keys(STAGES).filter(k => k !== 'rejected').map(k => `<option value="${k}" ${mailSelectionStage === k ? 'selected' : ''}>${STAGES[k]}</option>`).join('')}</select>
         <label style="margin-top:8px;display:block">Find clients</label>
@@ -1095,7 +1115,7 @@ async function renderMail() {
         </div>
         <div id="m_client_summary" class="empty"></div>
         <div id="m_client_choices" class="mail-client-picker"></div>
-        <div class="note">Red Zone and opted-out clients are excluded. You can select clients from any other stage.</div>
+        <div class="note">Red Zone and opted-out clients are excluded. A Not interested call or communication status does not block email; only the explicit email opt-out does.</div>
       </div>
       <label id="m_numbered_followup_option" class="mail-thread-option" style="margin-top:12px"><input id="m_numbered_followups" type="checkbox" onchange="toggleNumberedFollowups()"> Send as a due reminder (#1–#4) to eligible recipients in this audience</label>
       <div id="m_numbered_followup_editor" class="full" style="display:none"></div>
@@ -1127,7 +1147,9 @@ async function renderMail() {
 }
 function mailSelectionMatches() {
   const query = mailSelectionQuery.trim().toLowerCase();
-  return clients.filter(canMailClient).filter(c => (!mailSelectionStage || (c.stage || 'new') === mailSelectionStage) &&
+  const dueAudience = $('#m_aud')?.value === 'due_followups';
+  return clients.filter(canMailClient).filter(c => (!dueAudience || ['today', 'overdue'].includes(followUpBucket(c))))
+    .filter(c => (!mailSelectionStage || (c.stage || 'new') === mailSelectionStage) &&
     (!query || [c.name, c.company, ...clientEmailAddresses(c)].some(value => String(value || '').toLowerCase().includes(query)))
   );
 }
@@ -1162,7 +1184,11 @@ function changeMailAudience() {
   const redZoneNote = $('#m_redzone_note');
   if (redZoneNote) redZoneNote.style.display = redZone ? '' : 'none';
   const selection = $('#m_selection');
-  if (selection) selection.style.display = audience === 'selected' ? '' : 'none';
+  if (selection) selection.style.display = ['selected', 'due_followups'].includes(audience) ? '' : 'none';
+  const selectionContext = $('#m_selection_context');
+  if (selectionContext) selectionContext.textContent = audience === 'due_followups'
+    ? 'Select the email addresses to send to from clients whose follow-up is due today or overdue. Only selected recipients will be sent this reminder.'
+    : 'Choose the saved email addresses to receive this campaign.';
   const numberedOption = $('#m_numbered_followup_option');
   const numberedSupported = ['selected', 'due_followups'].includes(audience);
   if (numberedOption) numberedOption.style.display = numberedSupported ? '' : 'none';
@@ -1171,7 +1197,7 @@ function changeMailAudience() {
   if (numberedEditor && !$('#m_numbered_followups')?.checked) numberedEditor.style.display = 'none';
   if ($('#m_numbered_followups')?.checked) renderNumberedFollowupEditors();
   updateMailComposerVisibility();
-  if (audience === 'selected') renderMailSelection();
+  if (['selected', 'due_followups'].includes(audience)) renderMailSelection();
   audCount();
 }
 function updateMailComposerVisibility() {
@@ -1207,7 +1233,7 @@ function renderNumberedFollowupEditors() {
   if (!box) return;
   const audience = $('#m_aud')?.value || 'all';
   const audienceLabel = audience === 'selected' ? 'selected clients' : audience === 'due_followups' ? 'clients with follow-ups due' : audience === 'all' ? 'all eligible clients' : `${STAGES[audience] || audience} clients`;
-  box.innerHTML = `<div class="note">The CRM checks ${audienceLabel} for a previous email thread, an unreplied status, and a follow-up date due today or earlier. Only recipients whose next reminder number has a message below will receive it; others are skipped. Reminder #1 follows the initial email. Messages stay in the existing email thread and keep its subject.</div><div id="m_followup_preview" class="empty">Checking follow-up recipients…</div>${[1, 2, 3, 4].map(number => {
+  box.innerHTML = `<div class="note">The CRM checks ${audienceLabel} for an unreplied status and a follow-up date due today or earlier. It continues a saved email thread when available. If no email thread is saved, it sends the configured Reminder #1 as a new email. Recipients without a due date, with a reply, or beyond Reminder #4 are skipped.</div><div id="m_followup_preview" class="empty">Checking follow-up recipients…</div>${[1, 2, 3, 4].map(number => {
     const body = numberedFollowUpDrafts[number] || '';
     return `<section class="panel" style="margin-top:12px">
       <h3>Reminder #${number}</h3>
@@ -1223,7 +1249,7 @@ async function refreshNumberedFollowupPreview() {
   if (!box || !$('#m_numbered_followups')?.checked) return;
   const requestId = ++numberedFollowUpPreviewRequest;
   const audience = $('#m_aud')?.value || 'all';
-  const selectedAudience = audience === 'selected';
+  const selectedAudience = ['selected', 'due_followups'].includes(audience);
   const recipients = selectedAudience ? getSelectedMailRecipients() : null;
   if (selectedAudience && !recipients.length) {
     box.textContent = 'Select client email addresses to preview their next due reminder.';
@@ -1311,7 +1337,8 @@ function clearMailClientSelection() {
 }
 function getSelectedMailRecipients() {
   const selected = [], seenEmails = new Set();
-  clients.filter(canMailClient).forEach(c => {
+  const dueAudience = $('#m_aud')?.value === 'due_followups';
+  clients.filter(canMailClient).filter(c => !dueAudience || ['today', 'overdue'].includes(followUpBucket(c))).forEach(c => {
     clientEmailAddresses(c).forEach(email => {
       if (!selectedMailAddresses.has(mailAddressKey(c.id, email)) || seenEmails.has(email.toLowerCase())) return;
       seenEmails.add(email.toLowerCase());
@@ -1405,7 +1432,7 @@ async function audCount() {
   const r = await api('/mail/audience/' + audience);
   if ($('#m_aud')?.value !== audience) return;
   $('#m_cnt').textContent = audience === 'due_followups'
-    ? `${r.count} client(s) with an email and a follow-up reminder due today or overdue`
+    ? `${getSelectedMailRecipients().length} selected of ${r.count} client(s) with an email and a follow-up reminder due today or overdue`
     : `${r.count} recipient(s) with an eligible email address`;
   if (audience === 'due_followups' && !$('#m_numbered_followups')?.checked) renderStageMailEditors(r.byStage || {});
 }
@@ -1431,10 +1458,10 @@ async function sendMail() {
     const missingStage = Object.entries(stageMessages).find(([, message]) => !message.subject || !message.body);
     if (missingStage) return toast(`Add a subject and message for the ${STAGES[missingStage[0]]} stage.`);
   }
-  const recipients = audience === 'selected'
+  const recipients = ['selected', 'due_followups'].includes(audience)
     ? getSelectedMailRecipients()
     : undefined;
-  if (audience === 'selected' && !recipients.length) return toast('Select at least one email address');
+  if (['selected', 'due_followups'].includes(audience) && !recipients.length) return toast('Select at least one email address');
   const followUpMessages = numberedFollowups
     ? Object.fromEntries([1, 2, 3, 4]
       .map(number => [number, $(`#m_followup_body_${number}`)?.value.trim() || ''])
@@ -1449,11 +1476,13 @@ async function sendMail() {
   if (missingStep !== -1) return toast(`Add a subject and message for Email ${missingStep + 1}.`);
   const recipientLabel = audience === 'selected'
     ? `${recipients.length} selected email address(es)`
-    : audience === 'due_followups' ? 'clients with due follow-up reminders' : audience === 'all' ? 'all eligible clients' : `${STAGES[audience] || audience} clients`;
+    : audience === 'due_followups' ? `${recipients.length} selected due follow-up email address(es)` : audience === 'all' ? 'all eligible clients' : `${STAGES[audience] || audience} clients`;
   const replyToLast = numberedFollowups || $('#m_replyToLast')?.checked || false;
-  const sendDescription = replyToLast ? ' as numbered replies in each recipient’s last email thread' : '';
+  const sendDescription = numberedFollowups
+    ? ' as numbered reminders (saved email threads continue; clients without a saved thread receive a new email)'
+    : replyToLast ? ' in each recipient’s last email thread' : '';
   if (!confirm(numberedFollowups
-    ? `Send the configured reminder message to eligible recipients in ${recipientLabel} whose next reminder number matches? Recipients without a matching saved thread/message or whose reminder is not due will be skipped.`
+    ? `Send the configured reminder message to eligible recipients in ${recipientLabel} whose next reminder number matches? Recipients without a configured message, whose reminder is not due, or who have replied will be skipped.`
     : sequence ? `Create this automated email sequence for ${recipientLabel}${sendDescription}? The first email sends when you press Start, then follow-ups send every 48 hours.` : `Send this campaign to ${recipientLabel}${sendDescription} now?`)) return;
   const button = $('#mailSendBtn');
   if (button) button.disabled = true;

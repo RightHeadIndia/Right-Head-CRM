@@ -1134,18 +1134,32 @@ function interviewStatus(entry) {
 }
 function trackerOutcomeStage(candidate, interview) {
   const candidateStatus = String(interview.candidateStatus || candidate.interviewStatus || '').trim().toLocaleLowerCase();
+  if (/candidate\s+withdraw|withdrawn\s+by\s+client|\bwithdrawn\b/.test(candidateStatus)) return 'Withdrawn';
+  if (/black.?list/.test(candidateStatus)) return 'Blacklisted';
+  if (/\bdrop(?:ped)?\b/.test(candidateStatus)) return 'Dropped';
+  if (/\bon\s+hold\b|^hold$/.test(candidateStatus)) return 'On hold';
+  if (/resched/.test(candidateStatus)) return 'Rescheduled';
   if (/position closed/.test(candidateStatus)) return 'Position Closed';
   if (/await.*feedback/.test(candidateStatus)) return 'Awaiting Feedback';
+  if (/not\s+short.?list|reject|declin|not selected|not offered|not joined|no[\s-]*show/.test(candidateStatus)) return 'Rejected';
+  if (/\boffer(?:ed|s)?\b|\bjoined\b|\bhired\b/.test(candidateStatus)) return 'Offer';
+  if (/short.?list|\bselected\b/.test(candidateStatus)) return 'Shortlisted';
   const status = [
     candidateStatus,
     interview.clientStatus || candidate.clientStatus,
     interview.finalCall || candidate.finalCall
   ].filter(Boolean).join(' ').toLocaleLowerCase();
   if (/position closed/.test(status)) return 'Position Closed';
+  if (/candidate\s+withdraw|withdrawn\s+by\s+client|\bwithdrawn\b/.test(status)) return 'Withdrawn';
+  if (/black.?list/.test(status)) return 'Blacklisted';
+  if (/\bdrop(?:ped)?\b/.test(status)) return 'Dropped';
+  if (/\bon\s+hold\b|^hold$/.test(status)) return 'On hold';
+  if (/resched/.test(status)) return 'Rescheduled';
   if (/not\s+short.?list|reject|declin|not selected|not offered|not joined|no[\s-]*show/.test(status)) return 'Rejected';
   if (/\boffer(?:ed|s)?\b|\bjoined\b|\bhired\b/.test(status)) return 'Offer';
   if (/short.?list|\bselected\b/.test(status)) return 'Shortlisted';
   if (candidate.stage === 'Position Closed') return 'Position Closed';
+  if (['Withdrawn', 'Blacklisted', 'Dropped', 'On hold'].includes(candidate.stage)) return candidate.stage;
   if (['Rejected', 'Not shortlisted'].includes(candidate.stage)) return 'Rejected';
   if (['Offer', 'Offer released', 'Joined'].includes(candidate.stage)) return 'Offer';
   return isShortlistedCandidateStage(candidate.stage) ? 'Shortlisted' : null;
@@ -1462,43 +1476,29 @@ function renderTrackers() {
     .filter(({ candidate, entry }) => dateFilterMatch(candidateDate(candidate, entry)) && recruiterFilterMatches(entry.recruiter || candidate.recruiter) && candidateMatch({ ...candidate, company: entry.company || candidate.company, role: entry.role || candidate.role, recruiter: entry.recruiter || candidate.recruiter, stage: entry.candidateStatus || candidate.interviewStatus || candidate.stage, feedback: entry.remarks || candidate.feedback, remarks: entry.clientStatus || candidate.clientStatus }, interviewQuery));
   sortByDate(interviewRows);
   const today = localDateKey(new Date());
-  const latestInterviewOutcomes = new Map();
-  interviewRows.forEach(({ candidate, entry, index }) => {
-    const stage = trackerOutcomeStage(candidate, entry);
-    if (!stage) return;
-    const date = normalizedDateKey(entry.date || candidate.interviewDate);
-    const current = latestInterviewOutcomes.get(candidate.id);
-    if (!current || date > current.date || (date === current.date && index >= current.index)) {
-      latestInterviewOutcomes.set(candidate.id, { date, index, stage });
-    }
-  });
-  const uniqueInterviewCandidatesAtStages = stages => [...latestInterviewOutcomes.values()]
-    .filter(({ stage }) => stages.includes(stage)).length;
-  const awaitingFeedbackCandidateIds = new Set(interviewRows.filter(({ candidate }) => {
-    const latestInterview = sortedCandidateInterviews(candidate).at(-1) || {};
-    return [candidate.stage, latestInterview.candidateStatus, latestInterview.clientStatus, candidate.interviewStatus, candidate.clientStatus]
-      .some(value => /await.*feedback/i.test(String(value || '')));
-  }).map(({ candidate }) => candidate.id));
+  const countInterviewRowsAtStages = stages => interviewRows
+    .filter(({ candidate, entry }) => stages.includes(trackerOutcomeStage(candidate, entry))).length;
   renderSectionMetrics('#interviewSectionMetrics', [
     ['Total interviews', interviewRows.length],
-    ['Shortlisted', uniqueInterviewCandidatesAtStages([...SHORTLISTED_CANDIDATE_STAGES])],
-    ['Offered', uniqueInterviewCandidatesAtStages(['Offer', 'Offer released', 'Joined'])],
-    ['Not shortlisted', uniqueInterviewCandidatesAtStages(['Rejected'])],
-    ['Position Closed', uniqueInterviewCandidatesAtStages(['Position Closed'])],
-    ['Awaiting feedback', awaitingFeedbackCandidateIds.size]
+    ['Shortlisted', countInterviewRowsAtStages(['Shortlisted'])],
+    ['Offered', countInterviewRowsAtStages(['Offer', 'Offer released', 'Joined'])],
+    ['Not shortlisted', countInterviewRowsAtStages(['Rejected'])],
+    ['Position Closed', countInterviewRowsAtStages(['Position Closed'])],
+    ['Withdrawn', countInterviewRowsAtStages(['Withdrawn'])],
+    ['Awaiting feedback', countInterviewRowsAtStages(['Awaiting Feedback'])]
   ]);
   const interviewMetric = activeSectionMetrics['#interviewSectionMetrics'];
-  if (interviewMetric === 'Awaiting feedback') interviewRows = interviewRows.filter(({ candidate }) => awaitingFeedbackCandidateIds.has(candidate.id));
+  if (interviewMetric === 'Awaiting feedback') interviewRows = interviewRows.filter(({ candidate, entry }) => trackerOutcomeStage(candidate, entry) === 'Awaiting Feedback');
   else if (interviewMetric && interviewMetric !== 'Total interviews') {
     const target = interviewMetric === 'Shortlisted' ? 'Shortlisted'
       : interviewMetric === 'Offered' ? 'Offer'
       : interviewMetric === 'Not shortlisted' ? 'Rejected'
-      : interviewMetric === 'Position Closed' ? 'Position Closed' : '';
+      : interviewMetric === 'Position Closed' ? 'Position Closed'
+      : interviewMetric === 'Withdrawn' ? 'Withdrawn' : '';
     if (target) {
-      const matchingCandidateIds = new Set([...latestInterviewOutcomes]
-        .filter(([, outcome]) => outcome.stage === target)
-        .map(([candidateId]) => candidateId));
-      interviewRows = interviewRows.filter(({ candidate }) => matchingCandidateIds.has(candidate.id));
+      const matchingStages = interviewMetric === 'Offered' ? ['Offer', 'Offer released', 'Joined'] :
+        interviewMetric === 'Shortlisted' ? ['Shortlisted'] : [target];
+      interviewRows = interviewRows.filter(({ candidate, entry }) => matchingStages.includes(trackerOutcomeStage(candidate, entry)));
     }
   }
   $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td><td>${candidateReferenceMarkup(candidate)}</td><td>${recruiterReferenceMarkup(entry.recruiter || candidate.recruiter)}</td>${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td><td>${escapeHTML(candidateFinalStatusLabel(latestInterviewOutcome(candidate)))}</td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
