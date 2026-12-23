@@ -485,8 +485,8 @@ app.patch('/api/health-assessments/:id', asyncRoute(async (req, res) => {
   record.consultantObservations = Object.fromEntries(HEALTH_CHECK_DATA.consultantFields.map((_, index) => [index, safeText(submitted[index], index >= 8 ? 5000 : 1500)]));
   record.consultantUpdatedAt = now(); save(db); await flush(database); res.json(record);
 }));
-const STAGES = ['new', 'contacted', 'replied', 'onboarded', 'rejected'];
-const CANDIDATE_STAGES = ['Screening', 'Interview', 'Awaiting Feedback', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Blacklisted', 'Withdrawn', 'Dropped'];
+const STAGES = ['new', 'contacted', 'connect_later', 'replied', 'onboarded', 'rejected'];
+const CANDIDATE_STAGES = ['Screening', 'Interview', 'Awaiting Feedback', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Blacklisted', 'Withdrawn', 'Dropped', 'Position Closed'];
 const LEGACY_CANDIDATE_STAGES = { Unspecified: 'Screening', Applied: 'Screening', Hired: 'Joined', Joining: 'Joined' };
 function candidateImportStage(stage) {
   const value = String(stage || '').trim(), key = value.toLocaleLowerCase();
@@ -588,6 +588,7 @@ const SEQUENCE_DAYS = [0, 2, 4, 6, 8];
 const CLIENT_TEXT_LIMITS = { name: 200, company: 200, phone: 50, email: 254, source: 500, location: 200, notes: 6000, followUp: 40, lastReply: 6000 };
 const COMMUNICATION_BUCKETS = [
   'not_contacted',
+  'connected',
   'interested',
   'not_interested',
   'connect_later',
@@ -2649,6 +2650,7 @@ app.get('/api/dashboard', (req, res) => {
     emailSharedClients: cs.filter(c => c.emailShared === true).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6),
     credentialsSharedClients: cs.filter(c => c.credentialsShared === true).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6),
     stages,
+    processing: cs.filter(c => c.stage === 'contacted').length,
     calls,
     communication,
     communicationSummary,

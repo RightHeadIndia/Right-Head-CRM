@@ -37,10 +37,11 @@ const api = async (url, method = 'GET', body) => {
 };
 async function logout() { await api('/auth/logout', 'POST', {}); location.replace('/login.html'); }
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-const STAGES = { new: 'New', contacted: 'Contacted', replied: 'Replied (Blue)', onboarded: 'Onboarded (Green)', rejected: 'Said No (Red)' };
+const STAGES = { new: 'New', contacted: 'Contacted', connect_later: 'Connect later (Orange)', replied: 'Replied (Blue)', onboarded: 'Onboarded (Green)', rejected: 'Said No (Red)' };
 const CALLS = { not_called: 'Not called', connected: 'Connected', no_answer: 'No answer', busy: 'Busy', callback: 'Call back', invalid: 'Invalid', not_reachable: 'Not reachable' };
 const COMMUNICATION = {
   not_contacted: 'Not received',
+  connected: 'Connected',
   interested: 'Interested',
   not_interested: 'Not interested',
   connect_later: 'Connect later',
@@ -226,10 +227,12 @@ const PAGES = {
   dashboard: { title: 'Dashboard', icon: '&#9638;' },
   clients: { title: 'All Clients', icon: '&#9776;', filter: () => true },
   calls: { title: 'Calling Status', icon: '&#9742;', filter: c => c.stage === 'new' || c.stage === 'contacted' || c.callStatus !== 'not_called' },
+  processing: { title: 'Processing Clients', icon: '&#8635;', dot: '#d97706', filter: c => c.stage === 'contacted' },
   followups: { title: 'Follow-up Reminders', icon: '&#9200;', filter: hasActiveFollowUp, sort: (a, b) => a.followUp.localeCompare(b.followUp) },
   replied: { title: 'Replies (Blue Zone)', icon: '&#9993;', dot: '#2563eb', filter: c => c.stage === 'replied' },
   onboarded: { title: 'Onboarded Clients', icon: '&#10003;', dot: '#16a34a', filter: c => c.stage === 'onboarded' },
   redzone: { title: 'Red Zone (Said No)', icon: '&#10005;', dot: '#dc2626', filter: c => c.stage === 'rejected' },
+  connectlater: { title: 'Connect Later (Orange)', icon: '&#8635;', dot: '#f97316', filter: c => c.stage === 'connect_later' },
   tasks: { title: 'Tasks', icon: '&#9745;' },
   deals: { title: 'Deals Pipeline', icon: '&#36;' },
   reports: { title: 'Reports', icon: '&#9636;' },
@@ -258,14 +261,14 @@ function renderNav() {
   const cnt = {
     replied: clients.filter(PAGES.replied.filter).length, onboarded: clients.filter(PAGES.onboarded.filter).length,
     redzone: clients.filter(PAGES.redzone.filter).length, followups: clients.filter(PAGES.followups.filter).length,
-    clients: clients.length, tasks: openTaskCount
+    clients: clients.length, processing: clients.filter(PAGES.processing.filter).length, tasks: openTaskCount
   };
   const item = k => `<a data-p="${k}" class="${page === k ? 'active' : ''}" onclick="go('${k}')">
     ${PAGES[k].dot ? `<span class="dot" style="background:${PAGES[k].dot}"></span>` : `<span>${PAGES[k].icon}</span>`}
     ${PAGES[k].title}${cnt[k] !== undefined ? `<span class="count">${cnt[k]}</span>` : ''}</a>`;
   $('#nav').innerHTML = `<div class="sep">Overview</div>${item('dashboard')}
-    <div class="sep">Pipeline</div>${item('clients')}${item('followups')}
-    <div class="sep">Zones</div>${item('replied')}${item('onboarded')}${item('redzone')}
+    <div class="sep">Pipeline</div>${item('clients')}${item('processing')}${item('followups')}
+    <div class="sep">Zones</div>${item('replied')}${item('onboarded')}${item('redzone')}${item('connectlater')}
     <div class="sep">Sales tools</div>${item('tasks')}${item('deals')}${item('reports')}${item('history')}
     <div class="sep">Outreach</div>${item('mail')}${item('templates')}
     <div class="sep">AI</div>${item('assistant')}
@@ -409,7 +412,20 @@ function applyDashboardCustomDate() {
 }
 function openClientsWithFilter(filters = {}) {
   pendingClientFilters = { stage: '', communication: '', ...filters };
+  if (page === 'dashboard') {
+    pendingClientFilters.dashboardFilter = true;
+    pendingClientFilters.dateFrom = dashDateRange.from;
+    pendingClientFilters.dateTo = dashDateRange.to;
+  }
   go('clients');
+}
+function openProcessingClients() {
+  pendingClientFilters = { stage: '', communication: '', processing: true, dashboardFilter: true };
+  if (dashDateRange.from || dashDateRange.to) {
+    pendingClientFilters.dateFrom = dashDateRange.from;
+    pendingClientFilters.dateTo = dashDateRange.to;
+  }
+  go('processing');
 }
 window.addEventListener('hashchange', () => {
   const nextPage = location.hash.slice(1) || 'dashboard';
@@ -463,12 +479,21 @@ async function renderDashboard() {
     </div>
     <span class="dash-date-count">${esc(rangeLabel)}</span>
   </div>
-  <div class="grid stats">
+  <div class="dash-summary-label">Client totals · New + Processing + Replies + Onboarded + Connect later + Red zone = Total clients</div>
+  <div class="dash-summary-label secondary">After reminder #4, clients with no reply move to Red zone after 48 hours.</div>
+  <div class="grid stats dash-stage-cards">
     <div class="stat" onclick="openClientsWithFilter({dateAdded:'${dateFilterParam}'})"><b>${d.total}</b><span>Total clients</span></div>
+    <div class="stat" onclick="openClientsWithFilter({stage:'new'})"><b>${d.stages.new || 0}</b><span>New clients</span></div>
+    <div class="stat processing" onclick="openProcessingClients()"><b>${d.stages.contacted || 0}</b><span>Processing · contacted</span></div>
+    <div class="stat blue" onclick="openClientsWithFilter({stage:'replied'})"><b>${d.stages.replied || 0}</b><span>Replies</span></div>
+    <div class="stat green" onclick="openClientsWithFilter({stage:'onboarded'})"><b>${d.stages.onboarded}</b><span>Onboarded</span></div>
+    <div class="stat orange" onclick="openClientsWithFilter({stage:'connect_later'})"><b>${d.stages.connect_later || 0}</b><span>Connect later</span></div>
+    <div class="stat red" onclick="openClientsWithFilter({stage:'rejected'})"><b>${d.stages.rejected}</b><span>Red zone (said no)</span></div>
+  </div>
+  <div class="dash-summary-label secondary">Additional activity · these counts can overlap stage totals</div>
+  <div class="grid stats dash-activity-cards">
     <div class="stat amber" onclick="go('followups')"><b>${d.overdue + d.dueToday}</b><span>Follow-ups due (${d.overdue} overdue)</span></div>
-    <div class="stat blue" onclick="go('replied')"><b>${d.stages.replied}</b><span>Replies / revert back</span></div>
-    <div class="stat green" onclick="go('onboarded')"><b>${d.stages.onboarded}</b><span>Onboarded</span></div>
-    <div class="stat red" onclick="go('redzone')"><b>${d.stages.rejected}</b><span>Red zone (said no)</span></div>
+    <button type="button" class="stat email-shared-card" onclick="openClientsWithFilter({emailShared:'true'})"><b>${d.emailShared}</b><span>Email shared · open full client records</span></button>
   </div>
   ${communicationSummaryCard({ contacted: d.communicationSummary?.contacted ?? 0, interested: d.communicationSummary?.interested ?? 0, notInterested: d.communicationSummary?.notInterested ?? 0, connectLater: d.communicationSummary?.connectLater ?? 0 })}
   <div class="grid cols">
@@ -508,7 +533,7 @@ function renderList() {
   if (q) rows = rows.filter(c => [c.name, c.company, c.phone, c.email, ...(c.alternateEmails || []), c.location, c.source, c.notes, c.stage, STAGES[c.stage], clientCommunicationStatus(c), COMMUNICATION[clientCommunicationStatus(c)]]
     .some(value => String(value || '').toLocaleLowerCase().includes(q)));
   rows.sort(cfg.sort || ((a, b) => String(a.createdAt || a.updatedAt || '').localeCompare(String(b.createdAt || b.updatedAt || '')) || String(a.name).localeCompare(String(b.name))));
-  const isClientList = page === 'clients' || page === 'calls';
+  const isClientList = page === 'clients' || page === 'calls' || page === 'processing';
   const presetFilters = pendingClientFilters;
   pendingClientFilters = null;
   const selected = id => $(`#${id}`)?.value || '';
@@ -520,7 +545,9 @@ function renderList() {
     clientDateFilter = presetFilters.dateAdded || '';
     try { localStorage.setItem(CLIENT_DATE_FILTER_KEY, clientDateFilter); } catch (_) {}
   }
-  const dateAdded = hasPresetDate ? clientDateFilter : (selected('dateAddedF') || clientDateFilter);
+  const dateAdded = hasPresetDate ? clientDateFilter : (presetFilters?.dashboardFilter ? '' : (selected('dateAddedF') || clientDateFilter));
+  const dateFrom = presetFilters?.dateFrom || '';
+  const dateTo = presetFilters?.dateTo || '';
   const stageFilter = isClientList ? `<div class="client-filter-row"><select id="stageF" aria-label="Filter by stage" onchange="renderList()"><option value="">All stages</option>${Object.keys(STAGES).map(k => `<option value="${k}" ${stage === k ? 'selected' : ''}>${STAGES[k]}</option>`).join('')}</select>
     <select id="communicationF" aria-label="Filter by communication status" onchange="renderList()"><option value="">All communication</option><option value="contacted_group" ${communication === 'contacted_group' ? 'selected' : ''}>Contacted (All)</option><option value="interested_group" ${communication === 'interested_group' ? 'selected' : ''}>Interested (All)</option><option value="not_interested_group" ${communication === 'not_interested_group' ? 'selected' : ''}>Not interested</option>${Object.keys(COMMUNICATION).map(k => `<option value="${k}" ${communication === k ? 'selected' : ''}>${COMMUNICATION[k]}</option>`).join('')}</select>
     <select id="emailSharedF" aria-label="Filter by email shared" onchange="renderList()"><option value="">Email shared: any</option><option value="true" ${emailShared === 'true' ? 'selected' : ''}>Email shared: yes</option><option value="false" ${emailShared === 'false' ? 'selected' : ''}>Email shared: no</option></select>
@@ -530,6 +557,8 @@ function renderList() {
     <button class="btn small" type="button" onclick="clearClientFilters()">Clear filters</button></div>` : '';
   if (isClientList) {
     if (stage) rows = rows.filter(c => (Object.hasOwn(STAGES, c.stage) ? c.stage : 'new') === stage);
+    const processingFilter = c => c.stage === 'contacted';
+    if (presetFilters?.processing === true) rows = rows.filter(processingFilter);
     if (communication === 'contacted_group') rows = rows.filter(isClientContacted);
     else if (communication === 'interested_group') rows = rows.filter(isClientInterested);
     else if (communication === 'not_interested_group') rows = rows.filter(isClientNotInterested);
@@ -537,6 +566,10 @@ function renderList() {
     if (emailShared) rows = rows.filter(c => Boolean(c.emailShared) === (emailShared === 'true'));
     if (credentialsShared) rows = rows.filter(c => Boolean(c.credentialsShared) === (credentialsShared === 'true'));
     if (dateAdded) rows = rows.filter(c => clientDateAdded(c) === dateAdded);
+    if (dateFrom || dateTo) rows = rows.filter(c => {
+      const added = clientDateAdded(c);
+      return added && (!dateFrom || added >= dateFrom) && (!dateTo || added <= dateTo);
+    });
     if (followUp === 'set') rows = rows.filter(c => Boolean(c.followUp));
     if (followUp === 'none') rows = rows.filter(c => !c.followUp);
     if (followUp === 'overdue' || followUp === 'today') rows = rows.filter(c => {

@@ -1,4 +1,4 @@
-const STAGES = ['Screening', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview', 'Awaiting Feedback', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'];
+const STAGES = ['Screening', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview', 'Awaiting Feedback', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted', 'Position Closed'];
 const SHORTLISTED_CANDIDATE_STAGES = new Set(['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Selected']);
 const isShortlistedCandidateStage = stage => SHORTLISTED_CANDIDATE_STAGES.has(stage);
 const stageLabel = stage => stage === 'Offer' ? 'Offered' : stage === 'Shortlisted' ? 'Interview shortlisted' : stage === 'Rejected' ? 'Not shortlisted' : stage;
@@ -1173,7 +1173,7 @@ function interviewCompletionSelect(candidate, interview, index) {
 }
 function interviewCandidateStatusSelect(candidate, interview, index) {
   const value = interview.candidateStatus || candidate.interviewStatus || '';
-  const statuses = ['Shortlisted', 'Not Shortlisted', 'Shortlisted for PI', 'Shortlisted for TI', 'Rescheduled', 'On Hold', 'Candidate Withdrawn', 'Withdrawn by Client', 'Blacklisted', 'No Show', 'Awaiting Feedback', 'Offered', 'Joined'];
+  const statuses = ['Shortlisted', 'Not Shortlisted', 'Shortlisted for PI', 'Shortlisted for TI', 'Rescheduled', 'On Hold', 'Candidate Withdrawn', 'Withdrawn by Client', 'Blacklisted', 'No Show', 'Awaiting Feedback', 'Offered', 'Joined', 'Position Closed'];
   const trimmed = value.trim();
   const matches = status => status.toLocaleLowerCase() === trimmed.toLocaleLowerCase() || (status === 'Not Shortlisted' && trimmed.toLocaleLowerCase() === 'rejected');
   if (trimmed && !statuses.some(matches)) statuses.push(trimmed);
