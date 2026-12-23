@@ -778,6 +778,9 @@ function applyClientUpdate(db, client, patch) {
   if (patch.emailShared === true && !before.emailShared) {
     sendSharedEmailNotification(db, client, 'email');
   }
+  if (patch.emailShared === true && (client.stage || 'new') === 'new') {
+    client.stage = 'contacted';
+  }
   if (patch.credentialsShared === true && !before.credentialsShared) {
     sendSharedEmailNotification(db, client, 'credentials');
   }
@@ -837,7 +840,21 @@ async function migrateStartupData() {
   for (let attempt = 0; attempt < 5; attempt++) {
 const startupDb = await loadFresh();
 let startupDataChanged = false;
+const emailedClientIds = new Set(
+  startupDb.activities
+    .filter(activity => activity.type === 'mail' && activity.deliveryStatus !== 'simulated' && activity.clientId)
+    .map(activity => activity.clientId)
+);
 for (const client of startupDb.clients) {
+  if (isEmailShared(client) && (client.stage || 'new') === 'new') {
+    client.stage = 'contacted';
+    startupDataChanged = true;
+  }
+  if (emailedClientIds.has(client.id) && !isEmailShared(client)) {
+    client.emailShared = true;
+    if ((client.stage || 'new') === 'new') client.stage = 'contacted';
+    startupDataChanged = true;
+  }
   if (client.callStatus === 'email_shared') {
     client.emailShared = true;
     client.callStatus = 'not_called';
@@ -2647,6 +2664,10 @@ app.get('/api/dashboard', (req, res) => {
   const communication = {};
   COMMUNICATION_BUCKETS.forEach(k => { communication[k] = cs.filter(c => communicationStatusOf(c) === k).length; });
   const communicationSummary = {
+    totalCommunication: cs.filter(client => {
+      const bucket = communicationStatusOf(client);
+      return (client.stage || 'new') !== 'new' || bucket !== 'not_contacted';
+    }).length,
     contacted: cs.filter(client => {
       // All progressed pipeline stages count as contacted, including replied,
       // onboarded and said-no clients. New clients count once touched.
@@ -2666,11 +2687,24 @@ app.get('/api/dashboard', (req, res) => {
       });
       return notInterestedClientIds.size;
     })(),
-    connectLater: communication.connect_later
+    connectLater: communication.connect_later,
+    outcomes: communication
   };
-  const sentEmailCount = db.activities.filter(activity =>
-    activity.type === 'mail' && activityInRange(activity)
-  ).length;
+  const currentClientIds = new Set(cs.map(client => client.id));
+  const sentEmailClientIds = new Set(
+    db.activities
+      .filter(activity =>
+        activity.type === 'mail' &&
+        activity.deliveryStatus !== 'simulated' &&
+        activityInRange(activity) &&
+        typeof activity.clientId === 'string' &&
+        currentClientIds.has(activity.clientId)
+      )
+      .map(activity => activity.clientId)
+  );
+  const sentEmailCount = (from || to)
+    ? sentEmailClientIds.size
+    : cs.filter(isEmailShared).length;
 
   const stages = {};
   STAGES.forEach(k => {
@@ -3717,6 +3751,7 @@ async function runSequenceScheduler() {
             if (c) {
               if (c.stage === 'new') c.stage = 'contacted';
               c.communicationStatus = 'contacted';
+              if (configured) c.emailShared = true;
               c.followUp = r.status === 'awaiting_outcome'
                 ? ''
                 : new Date(Date.now() + (saved.steps[r.nextStep].day - step.day) * 864e5).toISOString();
@@ -3929,6 +3964,7 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
   if (current) {
     if (current.stage === 'new') current.stage = 'contacted';
     current.communicationStatus = 'contacted';
+    if (configured) current.emailShared = true;
     if (mailFields.followUpNumber === FINAL_REMINDER_NUMBER) {
       current.followUp = '';
       current.finalReminderAt = now();
@@ -4269,6 +4305,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
             latestRecipient.stage = 'contacted';
           }
           latestRecipient.communicationStatus = 'contacted';
+          if (!simulate) latestRecipient.emailShared = true;
 
           if (latestRecipient.stage === 'rejected') {
             latestRecipient.followUp = '';

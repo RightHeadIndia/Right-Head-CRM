@@ -890,18 +890,21 @@ a.btn.small[href*="wa.me"]:hover {
   color: var(--muted);
   font-size: 13px;
 }
-.comm-summary-highlights {
+.comm-summary-totals {
   display: grid;
-  grid-template-columns: repeat(4, minmax(140px, 1fr));
   gap: 12px;
-  flex: 1 1 560px;
   align-items: stretch;
 }
+.comm-summary-totals {
+  grid-template-columns: repeat(5, minmax(140px, 1fr));
+  flex: 1 1 700px;
+}
 @media (max-width: 900px) {
-  .comm-summary-highlights { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
+  .comm-summary-totals { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
 }
 @media (max-width: 420px) {
-  .comm-summary-highlights { grid-template-columns: 1fr; }
+  .comm-summary-totals,
+  .comm-summary-outcomes { grid-template-columns: 1fr; }
 }
 .comm-highlight {
   display: grid;

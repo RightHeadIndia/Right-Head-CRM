@@ -651,6 +651,8 @@ test('client create / validate / update', async () => {
   assert.equal((await call('POST', '/api/clients', { name: '' })).status, 400);
   const c = await call('POST', '/api/clients', { name: 'Amit', email: 'amit@abc.com', alternateEmails: ['accounts@abc.com', 'amit@abc.com'], phone: '9876543210' });
   assert.equal(c.status, 200);
+  assert.equal(c.json.stage, 'new');
+  assert.equal(c.json.communicationStatus, 'not_contacted');
   assert.deepEqual(c.json.alternateEmails, ['accounts@abc.com']);
   assert.equal((await call('PUT', `/api/clients/${c.json.id}`, { alternateEmails: ['bad-address'] })).status, 400);
   const up = await call('PUT', '/api/clients/' + c.json.id, { callStatus: 'connected' });
@@ -831,6 +833,21 @@ test('today dashboard counts sent emails and communication status changes', asyn
     replyToLast: false
   });
   assert.equal(sent.status, 200);
+  const sentClient = (await call('GET', '/api/clients')).json.find(client => client.id === created.json.id);
+  assert.equal(sentClient.stage, 'contacted');
+  assert.equal(sentClient.communicationStatus, 'contacted');
+  if (!sent.json.simulated) assert.equal(sentClient.emailShared, true);
+
+  const firstDashboardCount = (await call('GET', `/api/dashboard?from=${today}&to=${today}`)).json.emailSent;
+  const repeatedSend = await call('POST', '/api/mail/send-one', {
+    clientId: created.json.id,
+    subject: 'Repeated email',
+    body: 'This follow-up must not increase the client email count.',
+    replyToLast: false
+  });
+  assert.equal(repeatedSend.status, 200);
+  const repeatedDashboard = await call('GET', `/api/dashboard?from=${today}&to=${today}`);
+  assert.equal(repeatedDashboard.json.emailSent, firstDashboardCount);
 
   const marked = await call('PUT', `/api/clients/${created.json.id}`, {
     communicationStatus: 'not_interested'
@@ -857,9 +874,14 @@ test('dashboard and report stage and call counts cover all client records', asyn
   assert.equal(Object.values(dashboard.json.stages).reduce((sum, count) => sum + count, 0), dashboard.json.total);
   assert.equal(Object.values(dashboard.json.calls).reduce((sum, count) => sum + count, 0), dashboard.json.total);
   assert.equal(Object.values(dashboard.json.communication).reduce((sum, count) => sum + count, 0), dashboard.json.total);
+  assert.ok(dashboard.json.emailSent <= dashboard.json.total);
   assert.equal(typeof dashboard.json.communicationSummary?.interested, 'number');
   assert.equal(typeof dashboard.json.communicationSummary?.notInterested, 'number');
   assert.equal(typeof dashboard.json.communicationSummary?.connectLater, 'number');
+  assert.equal(typeof dashboard.json.communicationSummary?.totalCommunication, 'number');
+  assert.equal(typeof dashboard.json.communicationSummary?.outcomes?.busy, 'number');
+  assert.equal(typeof dashboard.json.communicationSummary?.outcomes?.cut_the_call, 'number');
+  assert.equal(typeof dashboard.json.communicationSummary?.outcomes?.not_reachable, 'number');
   assert.ok(dashboard.json.calls.invalid >= 1);
   assert.ok(dashboard.json.calls.not_reachable >= 1);
   const clients = (await call('GET', '/api/clients')).json;

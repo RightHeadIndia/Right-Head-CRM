@@ -50,7 +50,8 @@ const COMMUNICATION = {
   currently_not_looking: 'Currently not looking',
   cut_the_call: 'Cut the call',
   invalid_no: 'Invalid No',
-  not_reachable: 'Not reachable'
+  not_reachable: 'Not reachable',
+  opted_out: 'Opted out'
 };
 const clientCallStatus = c => Object.hasOwn(CALLS, c?.callStatus) ? c.callStatus : 'not_called';
 const clientCommunicationStatus = c => {
@@ -69,14 +70,15 @@ const isClientContacted = c => {
   // and said-no clients. New clients count when a communication was logged.
   return (c?.stage || 'new') !== 'new' || clientCommunicationStatus(c) !== 'not_contacted';
 };
-function communicationSummaryCard({ contacted = 0, interested = 0, notInterested = 0, connectLater = 0, activeFilter = '', onSelect = 'filterCommunicationSummary' } = {}) {
+function communicationSummaryCard({ total = 0, notReceived = 0, interested = 0, notInterested = 0, connectLater = 0, outcomes = {}, activeFilter = '', onSelect = 'filterCommunicationSummary' } = {}) {
   return `<section class="comm-summary-card" aria-label="Communication summary">
     <div class="comm-summary-head">
-      <div><strong>Communication Summary</strong><small>Contacted, Interested, Not interested &amp; Connect later</small></div>
-      <div class="comm-summary-highlights">
-        <button type="button" class="comm-highlight contacted${activeFilter === 'contacted_group' ? ' is-active' : ''}" onclick="${onSelect}('contacted_group')"><span>Contacted</span><b>${Number(contacted || 0)}</b></button>
-        <button type="button" class="comm-highlight interested${activeFilter === 'interested_group' ? ' is-active' : ''}" onclick="${onSelect}('interested_group')"><span>Interested</span><b>${Number(interested || 0)}</b></button>
-        <button type="button" class="comm-highlight not-interested${activeFilter === 'not_interested_group' ? ' is-active' : ''}" onclick="${onSelect}('not_interested_group')"><span>Not interested</span><b>${Number(notInterested || 0)}</b></button>
+      <div><strong>Communication Summary</strong><small>Communication outcomes</small></div>
+      <div class="comm-summary-totals">
+        <button type="button" class="comm-highlight total${activeFilter === 'contacted_group' ? ' is-active' : ''}" onclick="${onSelect}('contacted_group')"><span>Total communication</span><b>${Number(total || 0)}</b></button>
+        <button type="button" class="comm-highlight not-received${activeFilter === 'not_contacted' ? ' is-active' : ''}" onclick="${onSelect}('not_contacted')"><span>Not received</span><b>${Number(notReceived || 0)}</b></button>
+        <button type="button" class="comm-highlight interested${activeFilter === 'interested' ? ' is-active' : ''}" onclick="${onSelect}('interested')"><span>Interested</span><b>${Number(interested || 0)}</b></button>
+        <button type="button" class="comm-highlight not-interested${activeFilter === 'not_interested' ? ' is-active' : ''}" onclick="${onSelect}('not_interested')"><span>Not interested</span><b>${Number(notInterested || 0)}</b></button>
         <button type="button" class="comm-highlight connect-later${activeFilter === 'connect_later' ? ' is-active' : ''}" onclick="${onSelect}('connect_later')"><span>Connect later</span><b>${Number(connectLater || 0)}</b></button>
       </div>
     </div>
@@ -519,11 +521,15 @@ async function renderDashboard() {
     <div class="stat amber" onclick="go('followups')"><b>${d.overdue + d.dueToday}</b><span>Follow-ups due (${d.overdue} overdue)</span></div>
     <button type="button" class="stat email-shared-card" onclick="openEmailActivityHistory()"><b>${d.emailSent ?? d.emailShared}</b><span>Emails sent · open email activity</span></button>
   </div>
-  ${communicationSummaryCard({ contacted: d.communicationSummary?.contacted ?? 0, interested: d.communicationSummary?.interested ?? 0, notInterested: d.communicationSummary?.notInterested ?? 0, connectLater: d.communicationSummary?.connectLater ?? 0 })}
+  ${communicationSummaryCard({
+    total: d.communicationSummary?.totalCommunication ?? d.communicationSummary?.contacted ?? 0,
+    notReceived: d.communicationSummary?.outcomes?.not_contacted ?? d.communication?.not_contacted ?? 0,
+    interested: d.communicationSummary?.interested ?? 0,
+    notInterested: d.communicationSummary?.notInterested ?? 0,
+    connectLater: d.communicationSummary?.connectLater ?? 0,
+    outcomes: d.communication || d.communicationSummary?.outcomes || {}
+  })}
   <div class="grid cols">
-    <div class="panel dash-card"><h3>Communication Status <a onclick="openClientsWithFilter({dateAdded:'${dateFilterParam}'})">view all</a></h3>
-      ${Object.keys(COMMUNICATION).map(k => { const count = Number(d.communication?.[k] || 0); return `<div class="bar clickable" onclick="openClientsWithFilter({communication:'${k}'${dateFilterParam ? `,dateAdded:'${dateFilterParam}'` : ''}})"><label>${COMMUNICATION[k]}</label><div class="track"><div class="fill" style="width:${count / maxCommunication * 100}%"></div></div><b>${count}</b></div>`; }).join('')}
-    </div>
     <div class="panel amber dash-card dash-followups"><h3><span>Follow-up Reminders <small class="dash-followup-count">${d.overdue + d.dueToday} due</small></span><a onclick="go('followups')">view all</a></h3>
       ${listItems(d.reminders.slice(0, 4), c => `<span class="${isLate(c.followUp) ? 'late' : ''}">${isLate(c.followUp) ? 'Overdue' : 'Today'} · ${fmt(c.followUp)}</span>${c.phone ? ` · ${esc(c.phone)}` : ''}`)}
       ${d.reminders.length > 4 ? `<button class="dash-more-link" onclick="go('followups')">View ${d.reminders.length - 4} more due reminders</button>` : ''}
@@ -609,10 +615,15 @@ function renderList() {
   renderedClientIds = rows.map(client => client.id);
   const clientHeader = (index, title, content = title) => `<th>${content}<button type="button" class="client-column-resizer" data-resize-client-column="${index}" aria-label="Resize ${title} column" title="Drag to resize · use arrow keys"></button></th>`;
   const listCommSummary = page === 'clients' ? communicationSummaryCard({
-    contacted: rows.filter(isClientContacted).length,
+    total: rows.filter(isClientContacted).length,
+    notReceived: rows.filter(c => clientCommunicationStatus(c) === 'not_contacted').length,
     interested: rows.filter(isClientInterested).length,
     notInterested: rows.filter(isClientNotInterested).length,
     connectLater: rows.filter(c => clientCommunicationStatus(c) === 'connect_later').length,
+    outcomes: Object.fromEntries(Object.keys(COMMUNICATION).map(status => [
+      status,
+      rows.filter(c => clientCommunicationStatus(c) === status).length
+    ])),
     activeFilter: communication
   }) : '';
   $('#view').innerHTML = `${listCommSummary}${followUpFilterBar}<div class="toolbar">${stageFilter}<span style="color:var(--muted)">${total} record(s)</span>${page === 'clients' ? `<button class="btn" onclick="go('settings')">&#128229; Import clients</button>` + exportBtn('clients') : ''}</div>
@@ -964,7 +975,7 @@ async function openClient(id) {
     <div><label>Location</label><input id="f_location" value="${esc(c.location || '')}"></div>
     <div><label>Source / Link ${c.source && /^https?:\/\//i.test(c.source) ? `<a href="${esc(c.source)}" target="_blank" rel="noopener" style="font-size:11px;margin-left:6px">&#x2197; Open</a>` : ''}</label><input id="f_source" value="${esc(c.source || '')}"></div>
     <div><label>Stage</label><select id="f_stage">${Object.keys(STAGES).map(k => `<option value="${k}" ${(c.stage || 'new') === k ? 'selected' : ''}>${STAGES[k]}</option>`).join('')}</select></div>
-    <div><label>Communication status</label><select id="f_comm">${communicationSelectOptions(clientCommunicationStatus(c))}</select></div>
+    <div><label>Communication status</label><select id="f_comm">${id ? communicationSelectOptions(clientCommunicationStatus(c)) : communicationSelectOptions('', { includeBlank: 'Select status' })}</select></div>
     <div><label>Email shared</label><select id="f_emailShared"><option value="false" ${c.emailShared ? '' : 'selected'}>No</option><option value="true" ${c.emailShared ? 'selected' : ''}>Yes</option></select></div>
     <div><label>Credentials shared</label><select id="f_credentialsShared"><option value="false" ${c.credentialsShared ? '' : 'selected'}>No</option><option value="true" ${c.credentialsShared ? 'selected' : ''}>Yes</option></select></div>
     <div class="full"><label>Next follow-up (reminder)</label><input type="datetime-local" id="f_follow" value="${toLocalInput(c.followUp)}"></div>
@@ -999,9 +1010,10 @@ async function saveClient(id) {
     alternateEmails: $('#f_alternateEmails').value.split(/[\s,;]+/).filter(Boolean),
     location: $('#f_location') ? $('#f_location').value : '', source: $('#f_source') ? $('#f_source').value : '',
     dateAdded: $('#f_dateAdded').value,
-    stage: $('#f_stage').value, communicationStatus: $('#f_comm').value, notes: $('#f_notes').value, optedOut: $('#f_optedOut').checked,
+    stage: $('#f_stage').value, notes: $('#f_notes').value, optedOut: $('#f_optedOut').checked,
     emailShared: $('#f_emailShared').value === 'true', credentialsShared: $('#f_credentialsShared').value === 'true',
     followUp: $('#f_follow').value ? new Date($('#f_follow').value).toISOString() : '',
+    ...($('#f_comm').value ? { communicationStatus: $('#f_comm').value } : {}),
     ...(id ? { expectedUpdatedAt: editingClientUpdatedAt } : {})
   };
   if (!body.name) return toast('Name is required');
