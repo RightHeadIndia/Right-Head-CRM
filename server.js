@@ -597,23 +597,27 @@ const COMMUNICATION_BUCKETS = [
   'currently_not_looking',
   'cut_the_call',
   'invalid_no',
-  'not_reachable'
+  'not_reachable',
+  'opted_out'
 ];
 const COMMUNICATION = [
   ...COMMUNICATION_BUCKETS,
   'contacted',
-  'replied',
-  'opted_out'
+  'replied'
 ];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const normalizedCommunicationStatus = value => String(value || '').trim().toLocaleLowerCase().replace(/[\s-]+/g, '_');
+const isEmailShared = client => client.emailShared === true || ['true', 'yes', '1'].includes(String(client.emailShared || '').trim().toLocaleLowerCase());
 const communicationStatusOf = client => {
-  if (client.optedOut || client.communicationStatus === 'opted_out' || client.communicationStatus === 'not_interested') return 'not_interested';
-  if (client.communicationStatus === 'replied') return 'interested';
-  return COMMUNICATION_BUCKETS.includes(client.communicationStatus) ? client.communicationStatus : 'not_contacted';
+  const status = normalizedCommunicationStatus(client.communicationStatus);
+  if (client.optedOut || status === 'opted_out' || ['opt_out', 'unsubscribed'].includes(status)) return 'opted_out';
+  if (['not_interested_in_communication', 'not_interested_to_communicate'].includes(status)) return 'not_interested';
+  if (status === 'replied') return 'interested';
+  return COMMUNICATION_BUCKETS.includes(status) ? status : 'not_contacted';
 };
 const isCommunicationNotInterested = client => communicationStatusOf(client) === 'not_interested';
 const isCommunicationInterested = client => {
-  if (isCommunicationNotInterested(client)) return false;
+  if (['not_interested', 'opted_out'].includes(communicationStatusOf(client))) return false;
   return communicationStatusOf(client) === 'interested' || client.stage === 'replied' || client.stage === 'onboarded';
 };
 function emailAddresses(client) {
@@ -2601,10 +2605,15 @@ app.post('/api/clients/import', (req, res) => {
 
 // ---------- dashboard ----------
 app.get('/api/dashboard', (req, res) => {
-  const db = load(['clients', 'campaigns']);
+  const db = load(['clients', 'campaigns', 'activities']);
   const from = validDateOnly(String(req.query.from || '')) ? String(req.query.from) : '';
   const to = validDateOnly(String(req.query.to || '')) ? String(req.query.to) : '';
   const clientAddedDate = c => c.dateAdded || String(c.createdAt || '').slice(0, 10);
+  const activityInRange = activity => {
+    if (!from && !to) return true;
+    const at = String(activity.at || '').slice(0, 10);
+    return at && (!from || at >= from) && (!to || at <= to);
+  };
   const cs = (from || to)
     ? db.clients.filter(c => {
         const added = clientAddedDate(c);
@@ -2645,9 +2654,23 @@ app.get('/api/dashboard', (req, res) => {
       return (client.stage || 'new') !== 'new' || bucket !== 'not_contacted';
     }).length,
     interested: cs.filter(isCommunicationInterested).length,
-    notInterested: cs.filter(isCommunicationNotInterested).length,
+    notInterested: (() => {
+      if (!(from || to)) return cs.filter(isCommunicationNotInterested).length;
+      const notInterestedClientIds = new Set();
+      db.activities.filter(activityInRange).forEach(activity => {
+        (activity.details?.changes || []).forEach(change => {
+          if (change.field === 'communicationStatus' && change.after === 'not_interested' && activity.clientId) {
+            notInterestedClientIds.add(activity.clientId);
+          }
+        });
+      });
+      return notInterestedClientIds.size;
+    })(),
     connectLater: communication.connect_later
   };
+  const sentEmailCount = db.activities.filter(activity =>
+    activity.type === 'mail' && activityInRange(activity)
+  ).length;
 
   const stages = {};
   STAGES.forEach(k => {
@@ -2658,9 +2681,10 @@ app.get('/api/dashboard', (req, res) => {
     total: cs.length,
     from,
     to,
-    emailShared: cs.filter(c => c.emailShared === true).length,
+    emailShared: cs.filter(isEmailShared).length,
+    emailSent: sentEmailCount,
     credentialsShared: cs.filter(c => c.credentialsShared === true).length,
-    emailSharedClients: cs.filter(c => c.emailShared === true).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6),
+    emailSharedClients: cs.filter(isEmailShared).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6),
     credentialsSharedClients: cs.filter(c => c.credentialsShared === true).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6),
     stages,
     processing: cs.filter(c => c.stage === 'contacted').length,

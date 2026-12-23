@@ -429,6 +429,13 @@ function openClientsWithFilter(filters = {}) {
   }
   go('clients');
 }
+function openEmailActivityHistory() {
+  historyPeriod = 'day';
+  historyType = 'mail';
+  historyDate = dashDateRange.from || toDateInput(new Date());
+  historyLimit = 10000;
+  go('history');
+}
 function openProcessingClients() {
   pendingClientFilters = { stage: '', communication: '', processing: true, dashboardFilter: true };
   if (dashDateRange.from || dashDateRange.to) {
@@ -510,7 +517,7 @@ async function renderDashboard() {
   <div class="dash-summary-label secondary">Additional activity · these counts can overlap stage totals</div>
   <div class="grid stats dash-activity-cards">
     <div class="stat amber" onclick="go('followups')"><b>${d.overdue + d.dueToday}</b><span>Follow-ups due (${d.overdue} overdue)</span></div>
-    <button type="button" class="stat email-shared-card" onclick="openClientsWithFilter({emailShared:'true'})"><b>${d.emailShared}</b><span>Email shared · open full client records</span></button>
+    <button type="button" class="stat email-shared-card" onclick="openEmailActivityHistory()"><b>${d.emailSent ?? d.emailShared}</b><span>Emails sent · open email activity</span></button>
   </div>
   ${communicationSummaryCard({ contacted: d.communicationSummary?.contacted ?? 0, interested: d.communicationSummary?.interested ?? 0, notInterested: d.communicationSummary?.notInterested ?? 0, connectLater: d.communicationSummary?.connectLater ?? 0 })}
   <div class="grid cols">
@@ -602,10 +609,10 @@ function renderList() {
   renderedClientIds = rows.map(client => client.id);
   const clientHeader = (index, title, content = title) => `<th>${content}<button type="button" class="client-column-resizer" data-resize-client-column="${index}" aria-label="Resize ${title} column" title="Drag to resize · use arrow keys"></button></th>`;
   const listCommSummary = page === 'clients' ? communicationSummaryCard({
-    contacted: clients.filter(isClientContacted).length,
-    interested: clients.filter(isClientInterested).length,
-    notInterested: clients.filter(isClientNotInterested).length,
-    connectLater: clients.filter(c => clientCommunicationStatus(c) === 'connect_later').length,
+    contacted: rows.filter(isClientContacted).length,
+    interested: rows.filter(isClientInterested).length,
+    notInterested: rows.filter(isClientNotInterested).length,
+    connectLater: rows.filter(c => clientCommunicationStatus(c) === 'connect_later').length,
     activeFilter: communication
   }) : '';
   $('#view').innerHTML = `${listCommSummary}${followUpFilterBar}<div class="toolbar">${stageFilter}<span style="color:var(--muted)">${total} record(s)</span>${page === 'clients' ? `<button class="btn" onclick="go('settings')">&#128229; Import clients</button>` + exportBtn('clients') : ''}</div>

@@ -815,6 +815,35 @@ test('email and credentials sharing flags are separate from phone call outcomes'
   assert.equal((await call('PUT', `/api/clients/${created.json.id}`, { callStatus: 'email_shared' })).status, 400);
 });
 
+test('today dashboard counts sent emails and communication status changes', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const created = await call('POST', '/api/clients', {
+    name: 'Today Activity Test',
+    email: 'today.activity@example.com',
+    dateAdded: '2020-01-01'
+  });
+  assert.equal(created.status, 200);
+
+  const sent = await call('POST', '/api/mail/send-one', {
+    clientId: created.json.id,
+    subject: 'Today dashboard test',
+    body: 'This email should be counted for today.',
+    replyToLast: false
+  });
+  assert.equal(sent.status, 200);
+
+  const marked = await call('PUT', `/api/clients/${created.json.id}`, {
+    communicationStatus: 'not_interested'
+  });
+  assert.equal(marked.status, 200);
+  assert.equal(marked.json.communicationStatus, 'not_interested');
+
+  const dashboard = await call('GET', `/api/dashboard?from=${today}&to=${today}`);
+  assert.equal(dashboard.status, 200);
+  assert.ok(dashboard.json.emailSent >= 1);
+  assert.ok(dashboard.json.communicationSummary.notInterested >= 1);
+});
+
 test('dashboard and report stage and call counts cover all client records', async () => {
   const invalidClient = await call('POST', '/api/clients', { name: 'Invalid Number Lead', callStatus: 'invalid' });
   assert.equal(invalidClient.status, 200);
