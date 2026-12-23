@@ -1488,11 +1488,18 @@ function renderTrackers() {
     ['Awaiting feedback', awaitingFeedbackCandidateIds.size]
   ]);
   const interviewMetric = activeSectionMetrics['#interviewSectionMetrics'];
-  if (interviewMetric === 'Position Closed') interviewRows = interviewRows.filter(({ candidate }) => latestInterviewOutcome(candidate) === 'Position Closed');
-  else if (interviewMetric === 'Awaiting feedback') interviewRows = interviewRows.filter(({ candidate }) => awaitingFeedbackCandidateIds.has(candidate.id));
+  if (interviewMetric === 'Awaiting feedback') interviewRows = interviewRows.filter(({ candidate }) => awaitingFeedbackCandidateIds.has(candidate.id));
   else if (interviewMetric && interviewMetric !== 'Total interviews') {
-    const target = interviewMetric === 'Shortlisted' ? 'Shortlisted' : interviewMetric === 'Offered' ? 'Offer' : 'Rejected';
-    interviewRows = interviewRows.filter(({ candidate }) => latestInterviewOutcome(candidate) === target);
+    const target = interviewMetric === 'Shortlisted' ? 'Shortlisted'
+      : interviewMetric === 'Offered' ? 'Offer'
+      : interviewMetric === 'Not shortlisted' ? 'Rejected'
+      : interviewMetric === 'Position Closed' ? 'Position Closed' : '';
+    if (target) {
+      const matchingCandidateIds = new Set([...latestInterviewOutcomes]
+        .filter(([, outcome]) => outcome.stage === target)
+        .map(([candidateId]) => candidateId));
+      interviewRows = interviewRows.filter(({ candidate }) => matchingCandidateIds.has(candidate.id));
+    }
   }
   $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td><td>${candidateReferenceMarkup(candidate)}</td><td>${recruiterReferenceMarkup(entry.recruiter || candidate.recruiter)}</td>${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td><td>${escapeHTML(candidateFinalStatusLabel(latestInterviewOutcome(candidate)))}</td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
   $('#interviewEmpty').hidden = interviewRows.length > 0;
