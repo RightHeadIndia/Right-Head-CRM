@@ -555,7 +555,7 @@ function latestFinalInterviewOutcome(candidate) {
     .at(-1) || null;
 }
 const CV_SHARE_STAGES = [
-  'Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'
+  'Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted', 'Position Closed', 'Duplicate CV'
 ];
 function validDateOnly(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;

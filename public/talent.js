@@ -94,7 +94,7 @@ const HIRING_ANALYTICS_SECTIONS = {
   recruiters: '#recruiterAnalyticsMetrics',
   importhistory: '#importHistoryMetrics'
 };
-const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted'];
+const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted', 'Position Closed', 'Duplicate CV'];
 const CV_SHARE_STAGE_REPORT_OPTIONS = ['Not set', ...CV_SHARE_STAGE_OPTIONS];
 const cvShareStage = share => String(share.cvStage || '').trim().toLocaleLowerCase() === 'rejected' ? 'Not shortlisted' : CV_SHARE_STAGE_OPTIONS.includes(String(share.cvStage || '').trim()) ? String(share.cvStage).trim() : 'Not set';
 function readTalentViewState() {
