@@ -662,6 +662,10 @@ function openDialog(candidate) {
   const form = $('#candidateForm');
   form.reset();
   $('#formError').textContent = '';
+  $('#addInterviewRoundField').hidden = !candidate;
+  $('#addInterviewRound').checked = false;
+  $('#clearInterviewDataField').hidden = !candidate;
+  $('#clearInterviewData').checked = false;
   $('#candidateId').value = candidate?.id || '';
   $('#dialogTitle').textContent = candidate ? 'Edit candidate' : 'Add candidate';
   $('#saveCandidate').textContent = candidate ? 'Save changes' : 'Save candidate';
@@ -691,24 +695,65 @@ function openDialog(candidate) {
   $('#candidateDialog').showModal();
   form.elements.name.focus();
 }
+$('#addInterviewRound').addEventListener('change', event => {
+  if (!event.target.checked) return;
+  $('#clearInterviewData').checked = false;
+  const form = $('#candidateForm');
+  for (const field of ['interviewDate', 'interviewCompletedAt', 'interviewCompletionStatus', 'interviewMode', 'interviewTime', 'interviewStatus', 'clientStatus', 'contactDetails', 'feedback', 'remarks']) {
+    if (field === 'interviewCompletionStatus' || field === 'interviewStatus') form.elements[field].value = '';
+    else form.elements[field].value = '';
+  }
+  form.elements.interviewDate.focus();
+});
 async function submitCandidate(event) {
   event.preventDefault();
   if (busy) return;
   const form = $('#candidateForm');
   const values = Object.fromEntries(new FormData(form).entries());
-  const id = $('#candidateId').value;
+  let id = $('#candidateId').value;
   delete values.candidateId;
+  if ($('#clearInterviewData').checked) values.clearInterviewData = true;
   if (values.interviewCompletionStatus === 'Completed' && !values.interviewCompletedAt) values.interviewCompletedAt = values.interviewDate || '';
   setBusy(true);
   $('#formError').textContent = '';
   try {
     values.recruiter = talentSession?.role === 'recruiter' ? talentSession.recruiter?.name || '' : await saveRecruiterName(values.recruiter);
-    const existing = candidates.find(candidate => candidate.id === id);
-    if (existing?.interviews?.length) {
+    let existing = candidates.find(candidate => candidate.id === id);
+    if (!existing) {
+      const incomingEmail = String(values.email || '').trim().toLocaleLowerCase();
+      const incomingPhone = String(values.phone || '').replace(/\D/g, '').slice(-10);
+      const normalize = value => String(value || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+      existing = candidates.find(candidate =>
+        (incomingEmail && String(candidate.email || '').trim().toLocaleLowerCase() === incomingEmail)
+        || (incomingPhone.length >= 10 && String(candidate.phone || '').replace(/\D/g, '').slice(-10) === incomingPhone)
+        || (!incomingEmail && incomingPhone.length < 10 && !candidate.email && String(candidate.phone || '').replace(/\D/g, '').length < 10
+          && normalize(candidate.name) === normalize(values.name) && normalize(candidate.role) === normalize(values.role))
+      );
+      if (existing) {
+        const message = `This candidate already exists as ${existing.referenceCode || existing.name}. Add the entered interview details as a new interview round?`;
+        if (!confirm(message)) return;
+        id = existing.id;
+        values.addInterviewRound = true;
+        $('#candidateId').value = id;
+      }
+    }
+    if (existing) {
       const interviewFields = { interviewDate: 'date', interviewCompletedAt: 'completedAt', interviewCompletionStatus: 'completionStatus', interviewMode: 'mode', interviewTime: 'time', interviewStatus: 'candidateStatus', clientStatus: 'clientStatus', contactDetails: 'contactDetails' };
-      values.interviews = existing.interviews.map((interview, index) => index === existing.interviews.length - 1
-        ? { ...interview, ...Object.fromEntries(Object.entries(interviewFields).map(([formField, recordField]) => [recordField, values[formField] || ''])), recruiter: values.recruiter, company: values.company, role: values.role, email: values.email, phone: values.phone, remarks: values.remarks }
-        : interview);
+      const entries = candidateInterviewEntries(existing).map(interview => ({ ...interview }));
+      const newRound = {
+        ...Object.fromEntries(Object.entries(interviewFields).map(([formField, recordField]) => [recordField, values[formField] || ''])),
+        recruiter: values.recruiter,
+        company: values.company,
+        role: values.role,
+        email: values.email,
+        phone: values.phone,
+        remarks: values.remarks
+      };
+      if (values.addInterviewRound === true || values.addInterviewRound === 'true' || $('#addInterviewRound').checked) {
+        values.interviews = [...entries, newRound];
+      } else if (entries.length) {
+        values.interviews = entries.map((interview, index) => index === entries.length - 1 ? { ...interview, ...newRound } : interview);
+      }
     }
     const savedCandidate = await api(id ? `/candidates/${encodeURIComponent(id)}` : '/candidates', id ? 'PUT' : 'POST', values);
     $('#candidateDialog').close();
@@ -1557,7 +1602,7 @@ function renderTrackers() {
       interviewRows = interviewRows.filter(({ candidate, entry }) => matchingStages.includes(trackerOutcomeStage(candidate, entry)));
     }
   }
-  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td><td>${candidateReferenceMarkup(candidate)}</td><td>${recruiterReferenceMarkup(entry.recruiter || candidate.recruiter)}</td>${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td><td>${escapeHTML(candidateFinalStatusLabel(latestInterviewOutcome(candidate)))}</td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-candidate="${escapeHTML(candidate.id)}">Delete</button></td></tr>`).join('');
+  $('#interviewRows').innerHTML = interviewRows.map(({ candidate, entry, index }) => `<tr data-interview-candidate="${escapeHTML(candidate.id)}" data-interview-index="${index}"><td><input type="checkbox" data-candidate-select="${escapeHTML(candidate.id)}" aria-label="Select ${escapeHTML(candidate.name)}"></td><td>${candidateReferenceMarkup(candidate)}</td><td>${recruiterReferenceMarkup(entry.recruiter || candidate.recruiter)}</td>${td(formatInterviewDate(entry.date || candidate.interviewDate))}<td>${interviewCompletionSelect(candidate, entry, index)}${interviewCompletionDateInput(candidate, entry, index)}</td>${td(entry.company || candidate.company)}${td(entry.role || candidate.role)}${td(entry.mode || candidate.interviewMode)}${td(formatInterviewTime(entry.time || candidate.interviewTime))}<td>${interviewCandidateStatusSelect(candidate, entry, index)}</td><td>${escapeHTML(candidateFinalStatusLabel(latestInterviewOutcome(candidate)))}</td>${td(entry.clientStatus || candidate.clientStatus)}${td(interviewContact(entry, candidate))}${td(entry.remarks || candidate.remarks || candidate.feedback)}<td><button class="action-button" type="button" data-edit-candidate="${escapeHTML(candidate.id)}">Edit</button><button class="action-button delete" type="button" data-delete-interview="${escapeHTML(candidate.id)}" data-interview-index="${index}" data-interview-date="${escapeHTML(formatInterviewDate(entry.date || candidate.interviewDate))}">Delete round</button></td></tr>`).join('');
   $('#interviewEmpty').hidden = interviewRows.length > 0;
   const offerQuery = trackerSearch('offers');
   let offerCandidates = candidates.filter(candidate => {
@@ -2638,6 +2683,26 @@ document.querySelectorAll('#interviewRows, #offerRows').forEach(body => body.add
   catch (error) { showError(error.message); select.value = candidate.stage; }
 }));
 document.querySelectorAll('#interviewRows, #offerRows').forEach(body => body.addEventListener('click', event => {
+  const deleteRound = event.target.closest('[data-delete-interview]');
+  if (deleteRound) {
+    const c = candidates.find(item => item.id === deleteRound.dataset.deleteInterview);
+    if (!c) return;
+    const index = Number(deleteRound.dataset.interviewIndex);
+    const entries = candidateInterviewEntries(c).map(interview => ({ ...interview }));
+    if (!Number.isInteger(index) || !entries[index]) return;
+    const dateLabel = deleteRound.dataset.interviewDate || 'this date';
+    if (!confirm(`Delete the interview round dated ${dateLabel} for ${c.name}? Earlier or later rounds will remain.`)) return;
+    entries.splice(index, 1);
+    (async () => {
+      try {
+        const payload = entries.length ? { interviews: entries } : { interviews: [], clearInterviewData: true };
+        applyCandidateRecord(await api(`/candidates/${encodeURIComponent(c.id)}`, 'PUT', payload));
+        $('#workspaceMessage').textContent = 'Interview round deleted.';
+        $('#workspaceMessage').hidden = false;
+      } catch (error) { showError(error.message); }
+    })();
+    return;
+  }
   const button = event.target.closest('[data-edit-candidate], [data-delete-candidate]'); if (!button) return;
   const c = candidates.find(item => item.id === (button.dataset.editCandidate || button.dataset.deleteCandidate));
   if (!c) return;

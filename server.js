@@ -1046,6 +1046,41 @@ app.post('/api/candidates', asyncRoute(async (req, res) => {
       normalizeCandidateText(item.name) === normalizeCandidateText(result.clean.name) && normalizeCandidateText(item.role) === normalizeCandidateText(result.clean.role))
   );
   if (duplicate) {
+    if (req.body?.addInterviewRound === true) {
+      duplicate.interviews ||= [];
+      if (duplicate.interviews.length >= 500) return res.status(400).json({ error: 'A candidate can have at most 500 interview rounds.' });
+      const round = {
+        id: uid(),
+        date: result.clean.interviewDate || '',
+        completedAt: result.clean.interviewCompletedAt || '',
+        completionStatus: result.clean.interviewCompletionStatus || '',
+        mode: result.clean.interviewMode || '',
+        time: result.clean.interviewTime || '',
+        candidateStatus: result.clean.interviewStatus || '',
+        clientStatus: result.clean.clientStatus || '',
+        contactDetails: result.clean.contactDetails || '',
+        email: result.clean.email || '',
+        phone: result.clean.phone || '',
+        recruiter: account ? account.name : result.clean.recruiter || duplicate.recruiter || '',
+        company: result.clean.company || duplicate.company || '',
+        role: result.clean.role || duplicate.role || '',
+        remarks: result.clean.remarks || result.clean.feedback || ''
+      };
+      duplicate.interviews.push(round);
+      if (result.clean.role) duplicate.role = result.clean.role;
+      if (result.clean.company) duplicate.company = result.clean.company;
+      if (result.clean.recruiter) duplicate.recruiter = result.clean.recruiter;
+      if (result.clean.stage && result.clean.stage !== duplicate.stage) {
+        duplicate.statusHistory ||= [];
+        duplicate.statusHistory.push({ fromStage: duplicate.stage, stage: result.clean.stage, at: now(), ...(duplicate.recruiter ? { recruiter: duplicate.recruiter } : {}), ...(duplicate.company ? { company: duplicate.company } : {}) });
+        duplicate.statusHistory = duplicate.statusHistory.slice(-100);
+        duplicate.stage = result.clean.stage;
+      }
+      duplicate.updatedAt = now();
+      save(db);
+      await flush(database);
+      return res.json(duplicate);
+    }
     if (codesAssigned) { save(db); await flush(database); }
     return res.status(409).json({ error: `This candidate already exists as ${duplicate.referenceCode || duplicate.name}. Open that record to update their details.` });
   }
@@ -1171,6 +1206,17 @@ app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
   if (result.error) return res.status(400).json({ error: result.error });
   if (!Object.keys(result.clean).length) return res.status(400).json({ error: 'candidate changes are required' });
   if (result.clean.referenceCode && db.candidates.some(item => item.id !== candidate.id && String(item.referenceCode || '').toLocaleLowerCase() === result.clean.referenceCode.toLocaleLowerCase())) return res.status(409).json({ error: 'That Unique ID is already assigned to another candidate.' });
+  if (req.body?.clearInterviewData === true) {
+    result.clean.interviews = [];
+    result.clean.interviewDate = '';
+    result.clean.interviewCompletedAt = '';
+    result.clean.interviewCompletionStatus = '';
+    result.clean.interviewMode = '';
+    result.clean.interviewTime = '';
+    result.clean.interviewStatus = '';
+    result.clean.clientStatus = '';
+    result.clean.feedback = '';
+  }
   if (Array.isArray(result.clean.interviews)) {
     const previous = candidate.interviews || [];
     const usedIds = new Set();

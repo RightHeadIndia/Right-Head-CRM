@@ -262,6 +262,8 @@
       <label>Recruiter / TA Name<input name="recruiter" maxlength="200" list="recruiterNames" autocomplete="off"></label>
       <label>Month<input name="month" type="month"></label>
       <label>Interview date<input name="interviewDate" type="date"></label>
+      <label id="addInterviewRoundField" class="full" hidden><input id="addInterviewRound" type="checkbox"> Add this as a new interview round (keep earlier rounds)</label>
+      <label id="clearInterviewDataField" class="full" hidden><input id="clearInterviewData" type="checkbox"> Delete all interview rounds for this candidate</label>
       <label>Interview completion<select name="interviewCompletionStatus"><option value="">Not confirmed</option><option>Scheduled</option><option>Rescheduled</option><option>Completed</option><option>Cancelled</option><option>No-show</option></select></label>
       <label>Interview completed on<input name="interviewCompletedAt" type="date"></label>
       <label>Interview mode<input name="interviewMode" maxlength="100" placeholder="e.g. Video, Phone, In person"></label>
