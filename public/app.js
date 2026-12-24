@@ -70,6 +70,15 @@ const isClientContacted = c => {
   // and said-no clients. New clients count when a communication was logged.
   return (c?.stage || 'new') !== 'new' || clientCommunicationStatus(c) !== 'not_contacted';
 };
+const clientWebsiteUrl = value => {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (!/^https?:\/\//i.test(text)) return /^([a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/.*)?$/i.test(text) ? `https://${text}` : '';
+  try {
+    const url = new URL(text);
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
+  } catch (_) { return ''; }
+};
 function communicationSummaryCard({ total = 0, notReceived = 0, interested = 0, notInterested = 0, connectLater = 0, outcomes = {}, activeFilter = '', onSelect = 'filterCommunicationSummary' } = {}) {
   return `<section class="comm-summary-card" aria-label="Communication summary">
     <div class="comm-summary-head">
@@ -95,9 +104,9 @@ function filterCommunicationSummary(value) {
   }
   openClientsWithFilter({ communication: value, ...(page === 'dashboard' && dashDateRange.from && dashDateRange.from === dashDateRange.to ? { dateAdded: dashDateRange.from } : {}) });
 }
-const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v8';
-const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 130, 135, 220, 170, 190, 155, 155, 240, 190];
-const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 100, 82, 150, 95, 120, 110, 110, 140, 90];
+const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v9';
+const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 130, 135, 220, 170, 190, 155, 155, 240, 220];
+const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 100, 82, 150, 95, 120, 110, 110, 140, 220];
 const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 230, 260, 340, 230, 300, 300, 250, 600, 220];
 function clientTableWidths() {
   try {
@@ -159,12 +168,13 @@ const followUpBucket = c => {
 };
 const badge = s => { const stage = Object.hasOwn(STAGES, s) ? s : 'new'; return `<span class="badge b-${stage}">${STAGES[stage].split(' ')[0] === 'Said' ? 'Said No' : STAGES[stage].split(' ')[0]}</span>`; };
 const CLIENT_ACTION_ICONS = {
-  open: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/></svg>',
-  delete: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
-  link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3A5 5 0 0 0 13 2.93l-1.72 1.72"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3A5 5 0 0 0 11 21.07l1.72-1.72"/></svg>',
-  whatsapp: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a8.4 8.4 0 0 1-12.4 7.4L3 20l1.2-4.4A8.4 8.4 0 1 1 20 11.5Z"/><path d="M8 8.5c.6 3.2 2.4 5 5.6 5.6l1-1.3 2 .8c-.2 1.4-1.2 2.2-2.6 2.1-3.7-.4-7.2-3.9-7.6-7.6-.1-1.4.7-2.4 2.1-2.6l.8 2L8 8.5Z"/></svg>',
+  open: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5"/><path d="M19 5l-8.5 8.5"/><path d="M10 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>',
+  delete: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7V4h8v3"/><path d="M5 7h14l-1 13H6L5 7Z"/><path d="M9 11v5M15 11v5M3 7h18"/></svg>',
+  link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 13.5l3-3"/><path d="M8 16H6a4 4 0 0 1 0-8h3"/><path d="M16 8h2a4 4 0 0 1 0 8h-3"/></svg>',
+  website: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9S14.4 18.5 12 21M12 3C9.6 5.5 8.4 8.5 8.4 12S9.6 18.5 12 21"/></svg>',
+  whatsapp: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.7A8.2 8.2 0 0 1 8 18.8L4 20l1.3-4A8.2 8.2 0 1 1 20 11.7Z"/><path d="M8.2 7.8c.3-.7.7-.7 1-.1l.9 2c.1.3.1.5-.1.8l-.6.7c.7 1.4 1.8 2.5 3.2 3.1l.8-.8c.2-.2.5-.3.8-.1l2 1c.4.2.4.6.3 1-.3 1-1.2 1.6-2.3 1.5-3.4-.3-6.5-3.4-6.8-6.8-.1-1.1.3-2 1-2.3Z"/></svg>',
   linkedin: '<span class="action-brand-icon" aria-hidden="true">in</span>',
-  call: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h4l2 5-2.5 1.5a15 15 0 0 0 6 6L16 13l5 2v4c0 1.1-.9 2-2 2C10 21 3 14 3 5c0-1.1.9-2 2-2Z"/></svg>',
+  call: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 3H4.5C3.7 3 3 3.7 3 4.5 3 14.7 11.3 21 19.5 21c.8 0 1.5-.7 1.5-1.5v-2.7l-5-1.2-1.5 2.1c-3.1-1.4-5.6-3.9-7-7l2.1-1.5L7.2 3Z"/></svg>',
   email: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg>'
 };
 const fmt = d => d ? new Date(d).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-';
@@ -560,7 +570,7 @@ function renderList() {
   const cfg = PAGES[page] || PAGES.clients;
   const q = $('#search').value.trim().toLocaleLowerCase();
   let rows = clients.filter(cfg.filter);
-  if (q) rows = rows.filter(c => [c.name, c.company, c.phone, c.email, ...(c.alternateEmails || []), c.location, c.source, c.notes, c.stage, STAGES[c.stage], clientCommunicationStatus(c), COMMUNICATION[clientCommunicationStatus(c)]]
+  if (q) rows = rows.filter(c => [c.name, c.company, c.phone, c.email, ...(c.alternateEmails || []), c.location, c.website, c.source, c.notes, c.stage, STAGES[c.stage], clientCommunicationStatus(c), COMMUNICATION[clientCommunicationStatus(c)]]
     .some(value => String(value || '').toLocaleLowerCase().includes(q)));
   rows.sort(cfg.sort || ((a, b) => String(a.createdAt || a.updatedAt || '').localeCompare(String(b.createdAt || b.updatedAt || '')) || String(a.name).localeCompare(String(b.name))));
   if (page === 'followups') rows = rows.filter(c => followUpBucket(c) === followUpViewFilter);
@@ -638,6 +648,8 @@ function renderList() {
     <label class="bulk-clear"><input id="bulkClearFollowUp" type="checkbox"> Clear follow-up</label>
     <label class="bulk-field">Location<input id="bulkLocation" maxlength="200" placeholder="Leave blank to keep"></label>
     <label class="bulk-clear"><input id="bulkClearLocation" type="checkbox"> Clear location</label>
+    <label class="bulk-field">Website<input id="bulkWebsite" maxlength="500" placeholder="Leave blank to keep"></label>
+    <label class="bulk-clear"><input id="bulkClearWebsite" type="checkbox"> Clear website</label>
     <label class="bulk-field">Source / link<input id="bulkSource" maxlength="500" placeholder="Leave blank to keep"></label>
     <label class="bulk-clear"><input id="bulkClearSource" type="checkbox"> Clear source</label>
     <label class="bulk-field bulk-notes">Notes<textarea id="bulkNotes" maxlength="6000" rows="2" placeholder="Leave blank to keep"></textarea></label>
@@ -663,13 +675,14 @@ function renderList() {
     <td>${displayDate(c.updatedAt || c.createdAt)}</td>
     <td><textarea class="client-remarks-input" aria-label="Remarks for ${esc(c.name)}" placeholder="Add remarks..." maxlength="6000" rows="2" onchange="quick('${c.id}',{notes:this.value})">${esc(c.notes || '')}</textarea></td>
     <td class="client-actions-cell"><div class="client-actions">
-      <button class="btn small icon-action" onclick="openClient('${c.id}')" title="Open" aria-label="Open">${CLIENT_ACTION_ICONS.open}</button>
-      <button class="btn small danger icon-action" onclick="delClient('${c.id}')" title="Delete" aria-label="Delete">${CLIENT_ACTION_ICONS.delete}</button>
-      ${c.source && /^https?:\/\//i.test(c.source) && !/linkedin\.com/i.test(c.source) ? `<a class="btn small icon-action" href="${esc(c.source)}" target="_blank" rel="noopener" title="Link" aria-label="Link">${CLIENT_ACTION_ICONS.link}</a>` : ''}
-      ${c.phone ? `<a class="btn small icon-action" href="https://wa.me/${esc(c.phone.replace(/\D/g, ''))}" target="_blank" onclick="logTouch('${c.id}','whatsapp','WhatsApp opened')" title="WhatsApp" aria-label="WhatsApp">${CLIENT_ACTION_ICONS.whatsapp}</a>` : ''}
-      ${c.source && /linkedin\.com/i.test(c.source) ? `<a class="btn small icon-action" href="${esc(c.source)}" target="_blank" rel="noopener" onclick="logTouch('${c.id}','linkedin','LinkedIn profile opened')" title="LinkedIn" aria-label="LinkedIn">${CLIENT_ACTION_ICONS.linkedin}</a>` : ''}
-      ${c.phone ? `<a class="btn small primary icon-action" href="tel:${esc(c.phone)}" onclick="logCall('${c.id}', event)" title="Call" aria-label="Call">${CLIENT_ACTION_ICONS.call}</a>` : ''}
-      ${clientEmailAddresses(c).length && !c.optedOut ? `<button class="btn small icon-action" onclick="openSendMailModal('${c.id}')" title="Email" aria-label="Email">${CLIENT_ACTION_ICONS.email}</button>` : ''}
+      <button class="btn small icon-action client-action-open" onclick="openClient('${c.id}')" title="Open client" aria-label="Open client">${CLIENT_ACTION_ICONS.open}</button>
+      ${clientWebsiteUrl(c.website) ? `<a class="btn small icon-action client-action-website" href="${esc(clientWebsiteUrl(c.website))}" target="_blank" rel="noopener" title="Visit website" aria-label="Visit website">${CLIENT_ACTION_ICONS.website}</a>` : ''}
+      ${c.source && /^https?:\/\//i.test(c.source) && !/linkedin\.com/i.test(c.source) ? `<a class="btn small icon-action client-action-link" href="${esc(c.source)}" target="_blank" rel="noopener" title="Open link" aria-label="Open link">${CLIENT_ACTION_ICONS.link}</a>` : ''}
+      ${c.source && /linkedin\.com/i.test(c.source) ? `<a class="btn small icon-action client-action-linkedin" href="${esc(c.source)}" target="_blank" rel="noopener" onclick="logTouch('${c.id}','linkedin','LinkedIn profile opened')" title="LinkedIn" aria-label="LinkedIn">${CLIENT_ACTION_ICONS.linkedin}</a>` : ''}
+      ${c.phone ? `<a class="btn small icon-action client-action-whatsapp" href="https://wa.me/${esc(c.phone.replace(/\D/g, ''))}" target="_blank" onclick="logTouch('${c.id}','whatsapp','WhatsApp opened')" title="WhatsApp" aria-label="WhatsApp">${CLIENT_ACTION_ICONS.whatsapp}</a>` : ''}
+      ${c.phone ? `<a class="btn small icon-action client-action-call" href="tel:${esc(c.phone)}" onclick="logCall('${c.id}', event)" title="Call" aria-label="Call">${CLIENT_ACTION_ICONS.call}</a>` : ''}
+      ${clientEmailAddresses(c).length && !c.optedOut ? `<button class="btn small icon-action client-action-email" onclick="openSendMailModal('${c.id}')" title="Send email" aria-label="Send email">${CLIENT_ACTION_ICONS.email}</button>` : ''}
+      <button class="btn small icon-action danger client-action-delete" onclick="delClient('${c.id}')" title="Delete client" aria-label="Delete client">${CLIENT_ACTION_ICONS.delete}</button>
     </div></td>
   </tr>`).join('') || '<tr><td colspan="12" class="empty">No clients in this view.</td></tr>'}
   </tbody></table></div>${total > rows.length ? `<div class="actions" style="justify-content:center"><button class="btn" onclick="listLimit+=200;renderList()">Show more (${total - rows.length} not shown)</button></div>` : ''}`;
@@ -723,9 +736,10 @@ async function deleteSelectedClients() {
   try {
     const result = await api('/clients/bulk-delete', 'POST', { ids });
     selectedClientIds.clear();
+    const deleted = new Set(ids);
+    clients = clients.filter(client => !deleted.has(client.id));
     toast(`Deleted ${result.deleted} client${result.deleted === 1 ? '' : 's'}`);
-    await refresh();
-    render();
+    renderNav(); render();
   } catch (error) {
     toast(error.message);
   } finally {
@@ -740,6 +754,7 @@ async function applyBulkClientStatus() {
   const credentialsShared = $('#bulkCredentialsShared')?.value || '';
   const followUpInput = $('#bulkFollowUp')?.value || '';
   const location = $('#bulkLocation')?.value.trim() || '';
+  const website = $('#bulkWebsite')?.value.trim() || '';
   const source = $('#bulkSource')?.value.trim() || '';
   const notes = $('#bulkNotes')?.value || '';
   const patch = {};
@@ -755,6 +770,8 @@ async function applyBulkClientStatus() {
   if ($('#bulkClearFollowUp')?.checked) patch.followUp = '';
   if (location) patch.location = location;
   if ($('#bulkClearLocation')?.checked) patch.location = '';
+  if (website) patch.website = website;
+  if ($('#bulkClearWebsite')?.checked) patch.website = '';
   if (source) patch.source = source;
   if ($('#bulkClearSource')?.checked) patch.source = '';
   if (notes.trim()) patch.notes = notes;
@@ -784,9 +801,6 @@ async function applyBulkClientStatus() {
       const details = failures.slice(0, 3).map(failure => `${failure.name || failure.id}: ${failure.error}`).join('; ');
       toast(`Updated ${updatedIds.size} of ${ids.length}. Failed: ${details}${failures.length > 3 ? `; and ${failures.length - 3} more` : ''}`);
     } else toast(`Updated ${updatedIds.size} client(s).`);
-    refresh().then(() => { renderNav(); render(); }).catch(error => {
-      toast(`Status updates were saved, but the client list could not be refreshed: ${error.message}`);
-    });
   } catch (error) {
     toast(error.message || 'Could not update the selected clients.');
   } finally {
@@ -806,12 +820,16 @@ $('#search').addEventListener('input', () => {
 async function quick(id, patch) {
   try {
     const current = clients.find(c => c.id === id);
+    if (current) {
+      Object.assign(current, patch);
+      if (patch.followUp !== undefined) current.followUp = patch.followUp;
+      renderNav(); render();
+    }
     const updated = await api('/clients/' + id, 'PUT', { ...patch, expectedUpdatedAt: current?.updatedAt || current?.createdAt || '' });
     const index = clients.findIndex(c => c.id === id);
     if (index >= 0) clients[index] = updated;
     renderNav(); render();
     toast('Updated');
-    refresh().then(() => { renderNav(); render(); }).catch(() => {});
   } catch (error) {
     if (error.status === 409) {
       const latest = error.data?.latest;
@@ -973,6 +991,7 @@ async function openClient(id) {
     <div><label>Primary email</label><div style="display:flex;gap:6px"><input id="f_email" value="${esc(c.email)}" style="flex:1">${id && clientEmailAddresses(c).length && !c.optedOut ? `<button type="button" class="btn small primary" onclick="openSendMailModal('${id}')" title="Send email to this client" style="white-space:nowrap">&#9993; Send Mail</button>` : ''}</div></div>
     <div class="full"><label>Additional email addresses (one per line)</label><textarea id="f_alternateEmails" placeholder="accounts@example.com&#10;owner@example.com">${esc((c.alternateEmails || []).join('\n'))}</textarea></div>
     <div><label>Location</label><input id="f_location" value="${esc(c.location || '')}"></div>
+    <div><label>Website ${clientWebsiteUrl(c.website) ? `<a href="${esc(clientWebsiteUrl(c.website))}" target="_blank" rel="noopener" style="font-size:11px;margin-left:6px">&#x2197; Open</a>` : ''}</label><input id="f_website" type="url" placeholder="https://example.com" value="${esc(c.website || '')}"></div>
     <div><label>Source / Link ${c.source && /^https?:\/\//i.test(c.source) ? `<a href="${esc(c.source)}" target="_blank" rel="noopener" style="font-size:11px;margin-left:6px">&#x2197; Open</a>` : ''}</label><input id="f_source" value="${esc(c.source || '')}"></div>
     <div><label>Stage</label><select id="f_stage">${Object.keys(STAGES).map(k => `<option value="${k}" ${(c.stage || 'new') === k ? 'selected' : ''}>${STAGES[k]}</option>`).join('')}</select></div>
     <div><label>Communication status</label><select id="f_comm">${id ? communicationSelectOptions(clientCommunicationStatus(c)) : communicationSelectOptions('', { includeBlank: 'Select status' })}</select></div>
@@ -1005,10 +1024,13 @@ function closeModal() { $('#modal').classList.add('hidden'); }
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 async function saveClient(id) {
+  const saveButton = [...$('#modalBox').querySelectorAll('button')].find(button => button.textContent.trim() === 'Save');
+  if (saveButton?.disabled) return;
+  if (saveButton) { saveButton.disabled = true; saveButton.textContent = 'Saving…'; }
   const body = {
     name: $('#f_name').value.trim(), company: $('#f_company').value, phone: $('#f_phone').value, email: $('#f_email').value,
     alternateEmails: $('#f_alternateEmails').value.split(/[\s,;]+/).filter(Boolean),
-    location: $('#f_location') ? $('#f_location').value : '', source: $('#f_source') ? $('#f_source').value : '',
+    location: $('#f_location') ? $('#f_location').value : '', website: $('#f_website') ? $('#f_website').value : '', source: $('#f_source') ? $('#f_source').value : '',
     dateAdded: $('#f_dateAdded').value,
     stage: $('#f_stage').value, notes: $('#f_notes').value, optedOut: $('#f_optedOut').checked,
     emailShared: $('#f_emailShared').value === 'true', credentialsShared: $('#f_credentialsShared').value === 'true',
@@ -1016,12 +1038,19 @@ async function saveClient(id) {
     ...($('#f_comm').value ? { communicationStatus: $('#f_comm').value } : {}),
     ...(id ? { expectedUpdatedAt: editingClientUpdatedAt } : {})
   };
-  if (!body.name) return toast('Name is required');
-  if (!body.dateAdded) return toast('Date added is required');
+  if (!body.name) {
+    if (saveButton) { saveButton.disabled = false; saveButton.textContent = 'Save'; }
+    return toast('Name is required');
+  }
+  if (!body.dateAdded) {
+    if (saveButton) { saveButton.disabled = false; saveButton.textContent = 'Save'; }
+    return toast('Date added is required');
+  }
   // Moving to a closed stage clears reminders on the server; otherwise keep the picked date
   let savedClient;
   try { savedClient = id ? await api('/clients/' + id, 'PUT', body) : await api('/clients', 'POST', body); }
   catch (error) {
+    if (saveButton) { saveButton.disabled = false; saveButton.textContent = 'Save'; }
     if (error.status === 409) {
       if (confirm(`${error.message}\n\nOK reloads the latest client and discards these unsaved form edits. Cancel keeps your edits open.`)) {
         if (error.data?.latest) {
@@ -1046,17 +1075,19 @@ async function saveClient(id) {
   if (!id) { $('#search').value = ''; page = 'clients'; location.hash = 'clients'; }
   renderNav(); render();
   toast('Saved');
-  refresh().then(() => { renderNav(); render(); }).catch(() => {});
 }
 async function delClient(id) {
   if (!confirm('Delete this client permanently?')) return;
-  await api('/clients/' + id, 'DELETE'); closeModal(); await refresh(); render();
+  await api('/clients/' + id, 'DELETE');
+  closeModal();
+  clients = clients.filter(client => client.id !== id);
+  renderNav(); render();
 }
 async function addAct(id, type) {
   const note = $('#a_note').value.trim(); if (!note) return;
   const result = await api(`/clients/${id}/activity`, 'POST', { type, note });
   if (result.error) return toast(result.error);
-  await refresh(); openClient(id); renderNav();
+  openClient(id); renderNav();
 }
 async function sendWhatsApp(id) {
   const c = clients.find(x => x.id === id); if (!c) return;
@@ -1066,7 +1097,7 @@ async function sendWhatsApp(id) {
   try {
     const result = await api('/whatsapp/send', 'POST', { clientId: id, message });
     toast(result.status === 'accepted' ? 'WhatsApp message accepted by Meta' : 'WhatsApp message sent');
-    await refresh(); openClient(id); renderNav();
+    openClient(id); renderNav();
   } catch (e) { toast(e.message); }
 }
 
@@ -1800,6 +1831,7 @@ async function renderSettings() {
           <span class="badge b-new" style="font-size:10.5px;">S No.</span>
           <span class="badge b-new" style="font-size:10.5px;">Date Added</span>
           <span class="badge b-new" style="font-size:10.5px;">Name</span>
+          <span class="badge b-new" style="font-size:10.5px;">Website</span>
           <span class="badge b-new" style="font-size:10.5px;">Link</span>
           <span class="badge b-new" style="font-size:10.5px;">Company Name</span>
           <span class="badge b-new" style="font-size:10.5px;">Location</span>
@@ -1823,7 +1855,7 @@ async function renderSettings() {
           <input type="file" id="importFile" accept=".csv,.tsv,.xlsx,.xls" style="background:#fff;padding:6px 10px;font-size:12.5px;">
           <div style="display:flex;gap:8px;margin-top:6px;">
             <button class="btn primary small" onclick="importFile()">Upload &amp; Import</button>
-            <a class="btn small" href="data:text/csv;charset=utf-8,S%20No.%2CDate%20Added%2CName%2CLink%2CCompany%20Name%2CLocation%2CPhone%20No%2CEmail%2CCredentials%20Shared%20Y%2F%20N%0A1%2C2026-10-18%2CAmit%20Sharma%2Chttps%3A%2F%2Flinkedin.com%2Fin%2Famit%2CABC%20Traders%2CMumbai%2C9876543210%2Camit%40abc.com%2CY" download="sample_client_data.csv">Sample CSV</a>
+            <a class="btn small" href="data:text/csv;charset=utf-8,S%20No.%2CDate%20Added%2CName%2CWebsite%2CLink%2CCompany%20Name%2CLocation%2CPhone%20No%2CEmail%2CCredentials%20Shared%20Y%2F%20N%0A1%2C2026-10-18%2CAmit%20Sharma%2Chttps%3A%2F%2Fabc.com%2Chttps%3A%2F%2Flinkedin.com%2Fin%2Famit%2CABC%20Traders%2CMumbai%2C9876543210%2Camit%40abc.com%2CY" download="sample_client_data.csv">Sample CSV</a>
           </div>
         </div>
         <div>
@@ -1865,7 +1897,8 @@ const HEADER_ALIASES = {
   email: ['email', 'emailid', 'emailaddress', 'mail', 'mailid'],
   alternateEmails: ['alternateemails', 'additionalemail', 'otheremail', 'secondaryemail', 'email2'],
   source: ['source', 'leadsource'],
-  link: ['link', 'website', 'url', 'links', 'linkedin', 'profile', 'profileurl', 'profilelink', 'weburl', 'sheetlink'],
+  website: ['website', 'companywebsite', 'businesswebsite', 'websitelink', 'url', 'weburl', 'homepage'],
+  link: ['link', 'links', 'linkedin', 'profile', 'profileurl', 'profilelink', 'sheetlink'],
   stage: ['status', 'clientstatus', 'leadstatus', 'stage', 'stages', 'salesstage', 'salesstatus', 'leadstage', 'pipelinestage'],
   communicationStatus: ['communication', 'communicationstatus', 'communicationstage', 'communicationyesno', 'outreachstatus', 'contactstatus', 'contactcommunication'],
   followUp: ['followup', 'nextfollowup', 'followupdate', 'nextfollowupdate'],
@@ -2034,6 +2067,7 @@ function prepareImportRows(rawRows, defaults = {}) {
     if (r.alternateEmails) row.alternateEmails = r.alternateEmails.flatMap(value => String(value).split(/[\s,;]+/)).filter(Boolean);
     Object.assign(row, sharedFlags);
     if (r.location) row.location = r.location;
+    if (r.website) row.website = r.website;
     if (r.source || r.link) row.source = r.source || r.link || '';
     if (r.dateadded) {
       const parsedDate = parseFlexibleDate(r.dateadded);

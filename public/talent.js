@@ -299,6 +299,10 @@ async function loadRecruitmentMis() {
 async function saveRecruiterName(value) {
   const name = String(value || '').trim().replace(/\s+/g, ' ');
   if (!name) return '';
+  const existing = recruiterDirectory.find(person =>
+    String(person.name || '').trim().toLocaleLowerCase() === name.toLocaleLowerCase()
+  );
+  if (existing) return existing.name;
   const saved = await api('/ta-recruiters', 'POST', { name });
   if (!recruiterDirectory.some(person => person.name.toLocaleLowerCase() === saved.name.toLocaleLowerCase())) recruiterDirectory.push(saved);
   recruiterDirectory.sort((a, b) => a.name.localeCompare(b.name));

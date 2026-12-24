@@ -676,8 +676,18 @@ a.btn.primary {
 .client-actions {
   display: grid;
   grid-template-columns: repeat(4, 34px);
-  gap: 6px;
-  justify-content: start;
+  gap: 5px;
+  justify-content: center;
+  align-content: center;
+  width: 151px;
+  min-height: 73px;
+  margin: 0 auto;
+}
+
+.client-actions-cell {
+  width: 220px;
+  text-align: center;
+  vertical-align: middle;
 }
 
 .client-actions .icon-action {
@@ -688,15 +698,42 @@ a.btn.primary {
   padding: 0;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: 7px;
+  border-width: 1px;
+  border-style: solid;
+  box-shadow: 0 2px 7px rgba(15, 35, 52, .08);
+  transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
 }
 
+.client-actions .icon-action:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 12px rgba(15, 35, 52, .14);
+}
+
+.client-actions .client-action-open { background: #4285f4; border-color: #4285f4; color: #ffffff; }
+.client-actions .client-action-website { background: #34a853; border-color: #34a853; color: #ffffff; }
+.client-actions .client-action-link { background: #64748b; border-color: #64748b; color: #ffffff; }
+.client-actions .client-action-linkedin { background: #0a66c2; border-color: #0a66c2; color: #ffffff; }
+.client-actions .client-action-whatsapp { background: #25d366; border-color: #25d366; color: #ffffff; }
+.client-actions .client-action-call { background: #1976d2; border-color: #1976d2; color: #ffffff; }
+.client-actions .client-action-email { background: #ea4335; border-color: #ea4335; color: #ffffff; }
+.client-actions .client-action-delete { background: #d93025; border-color: #d93025; color: #ffffff; }
+
+.client-actions .client-action-open:hover { background: #3367d6; border-color: #3367d6; }
+.client-actions .client-action-website:hover { background: #2c9146; border-color: #2c9146; }
+.client-actions .client-action-link:hover { background: #475569; border-color: #475569; }
+.client-actions .client-action-linkedin:hover { background: #084f96; border-color: #084f96; }
+.client-actions .client-action-whatsapp:hover { background: #20bd5a; border-color: #20bd5a; }
+.client-actions .client-action-call:hover { background: #1565c0; border-color: #1565c0; }
+.client-actions .client-action-email:hover { background: #c5221f; border-color: #c5221f; }
+.client-actions .client-action-delete:hover { background: #b31412; border-color: #b31412; }
+
 .client-actions .icon-action svg {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -705,9 +742,9 @@ a.btn.primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 17px;
-  height: 17px;
-  border-radius: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
   background: #0a66c2;
   color: #ffffff;
   font-size: 11px;
@@ -722,16 +759,28 @@ a.btn.primary {
 }
 
 /* Special button styles */
-a.btn.small[href*="wa.me"] {
+a.btn.small:not(.client-action-whatsapp)[href*="wa.me"] {
   background: var(--blue-bg);
   border-color: var(--blue-border);
   color: var(--blue-text);
   font-weight: 600;
 }
-a.btn.small[href*="wa.me"]:hover {
+a.btn.small:not(.client-action-whatsapp)[href*="wa.me"]:hover {
   background: var(--blue-fill);
   color: #ffffff;
   border-color: var(--blue-fill);
+}
+
+a.btn.small.client-action-whatsapp[href*="wa.me"] {
+  background: #25d366;
+  border-color: #25d366;
+  color: #ffffff;
+}
+
+a.btn.small.client-action-whatsapp[href*="wa.me"]:hover {
+  background: #20bd5a;
+  border-color: #20bd5a;
+  color: #ffffff;
 }
 
 /* ==========================================================================

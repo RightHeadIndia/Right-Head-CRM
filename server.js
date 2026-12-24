@@ -592,7 +592,7 @@ const EMAIL_FOLLOW_UP_HOURS = 48;
 const LEGACY_SEQUENCE_DAYS = [1, 2, 4, 7, 10];
 const PREVIOUS_SEQUENCE_DAYS = [1, 3, 5, 7, 9];
 const SEQUENCE_DAYS = [0, 2, 4, 6, 8];
-const CLIENT_TEXT_LIMITS = { name: 200, company: 200, phone: 50, email: 254, source: 500, location: 200, notes: 6000, followUp: 40, lastReply: 6000 };
+const CLIENT_TEXT_LIMITS = { name: 200, company: 200, phone: 50, email: 254, website: 500, source: 500, location: 200, notes: 6000, followUp: 40, lastReply: 6000 };
 const COMMUNICATION_BUCKETS = [
   'not_contacted',
   'connected',
@@ -635,7 +635,7 @@ function emailAddresses(client) {
 function sameEmail(a, b) { return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(); }
 function cleanClientInput(value, partial = false) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: 'client data must be an object' };
-  const fields = { name: 200, company: 200, location: 200, phone: 50, email: 254, source: 500, notes: 6000, followUp: 40, lastReply: 6000 };
+  const fields = { name: 200, company: 200, location: 200, phone: 50, email: 254, website: 500, source: 500, notes: 6000, followUp: 40, lastReply: 6000 };
   const clean = {};
   for (const field of ['emailShared', 'credentialsShared']) {
     if (value[field] === undefined) continue;
@@ -736,10 +736,10 @@ function log(db, clientId, type, note, details) {
   const client = db.clients.find(item => item.id === clientId);
   db.activities.push({ id: uid(), clientId, ...(client ? { clientName: client.name } : {}), type, note: String(note || ''), ...(details ? { details } : {}), at: now() });
 }
-const CLIENT_AUDIT_FIELDS = ['name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'source', 'dateAdded', 'stage', 'callStatus', 'communicationStatus', 'emailShared', 'credentialsShared', 'followUp', 'notes', 'optedOut', 'lastReply'];
+const CLIENT_AUDIT_FIELDS = ['name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'website', 'source', 'dateAdded', 'stage', 'callStatus', 'communicationStatus', 'emailShared', 'credentialsShared', 'followUp', 'notes', 'optedOut', 'lastReply'];
 const CLIENT_AUDIT_LABELS = {
   name: 'Name', company: 'Company', location: 'Location', phone: 'Phone', email: 'Email',
-  alternateEmails: 'Additional emails', source: 'Source', dateAdded: 'Date added', stage: 'Stage', callStatus: 'Call status',
+  alternateEmails: 'Additional emails', website: 'Website', source: 'Source', dateAdded: 'Date added', stage: 'Stage', callStatus: 'Call status',
   communicationStatus: 'Communication status', emailShared: 'Email shared', credentialsShared: 'Credentials shared', followUp: 'Follow-up', notes: 'Notes',
   optedOut: 'Email opt-out', lastReply: 'Last reply'
 };
@@ -776,7 +776,7 @@ function stopClientSequences(db, clientId, reason) {
 function applyClientUpdate(db, client, patch) {
   const before = clientAuditSnapshot(client);
   const fields = [
-    'name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'source',
+    'name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'website', 'source',
     'notes', 'followUp', 'lastReply', 'dateAdded', 'optedOut', 'communicationStatus',
     'emailShared', 'credentialsShared'
   ];
@@ -2206,6 +2206,7 @@ app.post('/api/clients', asyncRoute(async (req, res) => {
     name: b.name,
     company: b.company || '',
     location: b.location || '',
+    website: b.website || '',
     phone: b.phone || '',
     email: b.email || '',
     alternateEmails: b.alternateEmails || [],
@@ -2244,7 +2245,7 @@ app.put('/api/clients/:id', asyncRoute(async (req, res) => {
     try {
       // Re-read the entire snapshot before each attempt because save() writes
       // related activity, task, campaign and client collections together.
-      const db = await loadFresh();
+      const db = await loadFresh(['clients', 'activities', 'tasks', 'deals', 'campaigns', 'templates']);
       const c = db.clients.find(x => x.id === req.params.id);
       if (!c) return res.status(404).json({ error: 'not found' });
       if (expectedUpdatedAt && expectedUpdatedAt !== (c.updatedAt || c.createdAt || '')) {
@@ -2294,7 +2295,7 @@ app.post('/api/clients/bulk-update', asyncRoute(async (req, res) => {
   const uniqueIds = [...new Set(ids)];
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const db = await loadFresh();
+      const db = await loadFresh(['clients', 'activities', 'tasks', 'deals', 'campaigns', 'templates']);
       const updatedClients = [], failures = [];
       for (const id of uniqueIds) {
         const client = db.clients.find(item => item.id === id);
@@ -2647,6 +2648,7 @@ app.post('/api/clients/import', (req, res) => {
       name: r.name,
       company: r.company || '',
       location: r.location || '',
+      website: r.website || '',
       phone: r.phone || '',
       email: r.email || '',
       alternateEmails: r.alternateEmails || [],
