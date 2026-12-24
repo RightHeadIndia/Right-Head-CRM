@@ -110,7 +110,8 @@ const api = async (url, method = 'GET', body) => {
   const response = await fetch('/api' + url, {
     method,
     headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body)
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store'
   });
   if (response.status === 401) {
     location.replace('/login.html?product=talent&next=%2Ftalent.html');
@@ -746,12 +747,16 @@ $('#candidateRows').addEventListener('change', async event => {
   if (!select) return;
   const candidate = candidates.find(item => item.id === select.closest('tr').dataset.id);
   if (!candidate) return;
+  const previousStage = candidate.stage;
+  select.disabled = true;
   try {
-    await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { stage: select.value });
-    await loadCandidates();
+    const saved = await api(`/candidates/${encodeURIComponent(candidate.id)}`, 'PUT', { stage: select.value });
+    applyCandidateRecord(saved);
   } catch (error) {
     showError(error.message);
-    select.value = candidate.stage;
+    select.value = previousStage;
+  } finally {
+    if (select.isConnected) select.disabled = false;
   }
 });
 document.body.addEventListener('change', event => {
@@ -779,8 +784,17 @@ $('#mergeSelectedCandidates').addEventListener('click', async event => {
   const button = event.currentTarget; button.disabled = true;
   try {
     const result = await api(`/candidates/${encodeURIComponent(keepId)}/merge`, 'POST', { sourceIds: ids.filter(id => id !== keepId) });
+    ids.filter(id => id !== keepId).forEach(id => {
+      const index = candidates.findIndex(candidate => candidate.id === id);
+      if (index >= 0) candidates.splice(index, 1);
+    });
+    const keeperIndex = candidates.findIndex(candidate => candidate.id === keepId);
+    if (keeperIndex >= 0 && result.candidate) candidates[keeperIndex] = result.candidate;
     selectedCandidateIds.clear();
-    await loadCandidates();
+    renderRecruiterOptions();
+    populateYearFilters();
+    render();
+    refreshTalentReportsInBackground();
     $('#workspaceMessage').textContent = `Combined ${result.merged} candidate record${result.merged === 1 ? '' : 's'} under ${result.candidate.referenceCode || result.candidate.name}; ${result.interviews} interview rounds are now together.`;
     $('#workspaceMessage').hidden = false;
   } catch (error) {
@@ -832,12 +846,19 @@ $('#updateSelectedInterviewCompletion').addEventListener('click', async event =>
     const roundCount = updatesPayload.reduce((total, update) => total + update.rounds.length, 0);
     message.textContent = `Updating ${roundCount} interview rounds…`;
     const result = await api('/candidates/bulk-interview-update', 'POST', { updates: updatesPayload });
-    updateEntries.forEach(({ candidate }) => selectedCandidateIds.delete(candidate.id));
+    updateEntries.forEach(({ candidate, rounds }) => {
+      selectedCandidateIds.delete(candidate.id);
+      const entries = candidate.interviews?.length ? candidate.interviews : [];
+      rounds.forEach(round => {
+        if (entries[round.index]) Object.assign(entries[round.index], Object.fromEntries(Object.entries(round).filter(([field]) => field !== 'index')));
+      });
+    });
     $('#bulkInterviewCompletion').value = '__unchanged';
     $('#bulkInterviewCompletedAt').value = '';
     $('#clearBulkInterviewCompletedAt').checked = false;
     message.textContent = `Updated ${result.updatedRounds} interview round${result.updatedRounds === 1 ? '' : 's'}; refreshing the tracker…`;
-    await loadCandidates();
+    render();
+    refreshTalentReportsInBackground();
     message.textContent = `Updated completion details for ${result.updatedRounds} interview round${result.updatedRounds === 1 ? '' : 's'} across ${result.updatedCandidates} candidate${result.updatedCandidates === 1 ? '' : 's'}.`;
   } catch (error) {
     message.textContent = `Could not update interview completion: ${error.message}`;
@@ -851,7 +872,22 @@ $('#updateSelectedCandidateStage').addEventListener('click', async event => {
   const button = event.currentTarget; button.disabled = true;
   try {
     const result = await api('/candidates/bulk-update', 'POST', { ids, stage: $('#bulkCandidateStage').value });
-    selectedCandidateIds.clear(); await loadCandidates();
+    const nextStage = $('#bulkCandidateStage').value;
+    const timestamp = new Date().toISOString();
+    ids.forEach(id => {
+      const candidate = candidates.find(item => item.id === id);
+      if (!candidate) return;
+      candidate.statusHistory ||= [];
+      if (candidate.stage !== nextStage) {
+        candidate.statusHistory.push({ fromStage: candidate.stage, stage: nextStage, at: timestamp });
+        candidate.statusHistory = candidate.statusHistory.slice(-100);
+        candidate.stage = nextStage;
+        candidate.updatedAt = timestamp;
+      }
+    });
+    selectedCandidateIds.clear();
+    render();
+    refreshTalentReportsInBackground();
     $('#workspaceMessage').textContent = `Updated status for ${result.updated} candidate${result.updated === 1 ? '' : 's'}.`; $('#workspaceMessage').hidden = false;
   } catch (error) { $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false; }
   finally { button.disabled = false; }
@@ -862,10 +898,17 @@ $('#deleteSelectedCandidates').addEventListener('click', async () => {
   const button = $('#deleteSelectedCandidates'); button.disabled = true; button.textContent = 'Deleting…';
   try {
     const result = await api('/candidates', 'DELETE', { ids });
+    ids.forEach(id => {
+      const index = candidates.findIndex(candidate => candidate.id === id);
+      if (index >= 0) candidates.splice(index, 1);
+    });
     selectedCandidateIds.clear();
     $('#workspaceMessage').textContent = `Deleted ${result.deleted} candidate${result.deleted === 1 ? '' : 's'}.`;
     $('#workspaceMessage').hidden = false;
-    await loadCandidates();
+    renderRecruiterOptions();
+    populateYearFilters();
+    render();
+    refreshTalentReportsInBackground();
   } catch (error) {
     $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false;
   } finally { button.disabled = false; button.textContent = 'Delete selected'; syncSelectionUI(); }
@@ -961,7 +1004,14 @@ $('#updateSelectedCvShareStage').addEventListener('click', async event => {
   const button = event.currentTarget; button.disabled = true;
   try {
     const result = await api('/ta-cv-shares/bulk-update', 'POST', { ids, cvStage: $('#bulkCvShareStage').value });
-    selectedCvShareIds.clear(); await loadCvShares();
+    const nextStage = $('#bulkCvShareStage').value;
+    ids.forEach(id => {
+      const share = cvShares.find(item => item.id === id);
+      if (share) share.cvStage = nextStage;
+    });
+    selectedCvShareIds.clear();
+    renderCvShares();
+    refreshTalentReportsInBackground();
     $('#workspaceMessage').textContent = `Updated CV stage for ${result.updated} share${result.updated === 1 ? '' : 's'}.`; $('#workspaceMessage').hidden = false;
   } catch (error) { $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false; }
   finally { button.disabled = false; }
@@ -971,7 +1021,13 @@ $('#deleteSelectedCvShares').addEventListener('click', async event => {
   const button = event.currentTarget; button.disabled = true;
   try {
     const result = await api('/ta-cv-shares/bulk-delete', 'POST', { ids });
-    selectedCvShareIds.clear(); await loadCvShares();
+    ids.forEach(id => {
+      const index = cvShares.findIndex(share => share.id === id);
+      if (index >= 0) cvShares.splice(index, 1);
+    });
+    selectedCvShareIds.clear();
+    renderCvShares();
+    refreshTalentReportsInBackground();
     $('#workspaceMessage').textContent = `Deleted ${result.deleted} CV share${result.deleted === 1 ? '' : 's'}.`; $('#workspaceMessage').hidden = false;
   } catch (error) { $('#workspaceMessage').textContent = error.message; $('#workspaceMessage').hidden = false; }
   finally { button.disabled = false; }

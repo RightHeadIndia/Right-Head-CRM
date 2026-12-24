@@ -1162,7 +1162,7 @@ app.post('/api/candidates/import', asyncRoute(async (req, res) => {
 }));
 
 app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
-  const db = load();
+  const db = await loadFresh(['candidates', 'taRecruiters']);
   const candidate = db.candidates.find(item => item.id === req.params.id);
   if (!candidate) return res.status(404).json({ error: 'not found' });
   const account = recruiterOnly(req, res, db); if (account === false) return;
@@ -1255,8 +1255,8 @@ app.put('/api/candidates/:id', asyncRoute(async (req, res) => {
   if (stageChanged || trackerRounds.length) result.clean.statusHistory = history.slice(-100);
   delete result.clean.trackerRounds;
   Object.assign(candidate, result.clean, { updatedAt: now() });
-  save(db);
-  await flush(database);
+  saveTalentCollections(db, ['candidates']);
+  await flushTalentDatabase();
   res.json(candidate);
 }));
 
@@ -1292,7 +1292,7 @@ app.delete('/api/candidates', asyncRoute(async (req, res) => {
 app.post('/api/candidates/bulk-interview-update', asyncRoute(async (req, res) => {
   const updates = req.body?.updates;
   if (!Array.isArray(updates) || !updates.length || updates.length > 5000) return res.status(400).json({ error: 'Select between 1 and 5000 candidates to update.' });
-  const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
+  const db = await loadFresh(['candidates', 'taRecruiters']), account = recruiterOnly(req, res, db); if (account === false) return;
   const seenCandidates = new Set(), prepared = [];
   let totalRounds = 0;
   for (const update of updates) {
@@ -1335,8 +1335,8 @@ app.post('/api/candidates/bulk-interview-update', asyncRoute(async (req, res) =>
     update.candidate.interviews = update.interviews;
     update.candidate.updatedAt = timestamp;
   }
-  save(db);
-  await flush(database);
+  saveTalentCollections(db, ['candidates']);
+  await flushTalentDatabase();
   res.json({ updatedCandidates: prepared.length, updatedRounds: totalRounds });
 }));
 
@@ -1344,7 +1344,7 @@ app.post('/api/candidates/bulk-update', asyncRoute(async (req, res) => {
   const ids = req.body?.ids, stage = req.body?.stage;
   if (!Array.isArray(ids) || !ids.length || ids.length > 5000 || ids.some(id => typeof id !== 'string')) return res.status(400).json({ error: 'Select between 1 and 5000 candidates to update.' });
   if (!CANDIDATE_STAGES.includes(stage)) return res.status(400).json({ error: 'Choose a valid candidate status.' });
-  const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
+  const db = await loadFresh(['candidates', 'taRecruiters']), account = recruiterOnly(req, res, db); if (account === false) return;
   if (account && ids.some(id => { const candidate = db.candidates.find(row => row.id === id); return candidate && !recruiterOwns(candidate, account.name); })) return res.status(404).json({ error: 'One or more selected candidates were not found.' });
   const selected = new Set(ids), timestamp = now(); let updated = 0;
   for (const candidate of db.candidates) if (selected.has(candidate.id) && candidate.stage !== stage) {
@@ -1353,17 +1353,17 @@ app.post('/api/candidates/bulk-update', asyncRoute(async (req, res) => {
     candidate.statusHistory = candidate.statusHistory.slice(-100);
     candidate.stage = stage; candidate.updatedAt = timestamp; updated++;
   }
-  if (updated) { save(db); await flush(database); }
+  if (updated) { saveTalentCollections(db, ['candidates']); await flushTalentDatabase(); }
   res.json({ updated });
 }));
 app.delete('/api/candidates/:id', asyncRoute(async (req, res) => {
-  const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
+  const db = await loadFresh(['candidates', 'taRecruiters']), account = recruiterOnly(req, res, db); if (account === false) return;
   if (account && !db.candidates.some(row => row.id === req.params.id && recruiterOwns(row, account.name))) return res.status(404).json({ error: 'not found' });
   const remaining = db.candidates.filter(item => item.id !== req.params.id);
   if (remaining.length === db.candidates.length) return res.status(404).json({ error: 'not found' });
   db.candidates = remaining;
-  save(db);
-  await flush(database);
+  saveTalentCollections(db, ['candidates']);
+  await flushTalentDatabase();
   res.json({ ok: true });
 }));
 
@@ -1652,7 +1652,7 @@ app.post('/api/ta-cv-shares/bulk-delete', asyncRoute(async (req, res) => {
 app.post('/api/ta-cv-shares/bulk-update', asyncRoute(async (req, res) => {
   const ids = req.body?.ids;
   if (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some(id => typeof id !== 'string')) return res.status(400).json({ error: 'Select between 1 and 10,000 CV shares to update.' });
-  const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
+  const db = await loadFresh(['taCvShares', 'taRecruiters']), account = recruiterOnly(req, res, db); if (account === false) return;
   if (account && ids.some(id => { const row = db.taCvShares.find(item => item.id === id); return row && String(row.recruiter || '').toLowerCase() !== account.name.toLowerCase(); })) return res.status(404).json({ error: 'One or more selected CV shares were not found.' });
   const hasStage = typeof req.body?.cvStage === 'string';
   const { clean, error } = cleanCvShareInput(hasStage ? { cvStage: req.body.cvStage } : { recruiter: account ? account.name : req.body?.recruiter }, true);
@@ -1669,11 +1669,11 @@ app.post('/api/ta-cv-shares/bulk-update', asyncRoute(async (req, res) => {
     } else share.recruiter = clean.recruiter;
     share.updatedAt = timestamp; updated++;
   }
-  if (updated) { save(db); await flush(database); }
+  if (updated) { saveTalentCollections(db, ['taCvShares']); await flushTalentDatabase(); }
   res.json({ updated });
 }));
 app.put('/api/ta-cv-shares/:id', asyncRoute(async (req, res) => {
-  const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
+  const db = await loadFresh(['taCvShares', 'taRecruiters']), account = recruiterOnly(req, res, db); if (account === false) return;
   const record = db.taCvShares.find(item => item.id === req.params.id);
   if (!record || (account && String(record.recruiter || '').toLowerCase() !== account.name.toLowerCase())) return res.status(404).json({ error: 'CV share was not found.' });
   const { clean, error } = cleanCvShareInput(account ? { ...req.body, recruiter: account.name } : req.body, true);
@@ -1683,7 +1683,7 @@ app.put('/api/ta-cv-shares/:id', asyncRoute(async (req, res) => {
     record.cvStageHistory.push({ stage: clean.cvStage, at: now(), recruiter: clean.recruiter || record.recruiter || '' });
     record.cvStageHistory = record.cvStageHistory.slice(-100);
   }
-  Object.assign(record, clean, { updatedAt: now() }); save(db); await flush(database); res.json(record);
+  Object.assign(record, clean, { updatedAt: now() }); saveTalentCollections(db, ['taCvShares']); await flushTalentDatabase(); res.json(record);
 }));
 app.delete('/api/ta-cv-shares/:id', asyncRoute(async (req, res) => {
   const db = load(), account = recruiterOnly(req, res, db); if (account === false) return;
