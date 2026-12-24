@@ -1158,7 +1158,7 @@ async function renderMail() {
     </div>
     <div class="panel"><h3>Campaign history</h3>
       ${camps.map(m => `<div class="item"><b>${esc(m.subject)}</b><small>${fmt(m.at)} · audience: ${esc(m.audience)} · ${m.type === 'sequence' ? `${m.sent || 0} email(s), ${m.total} leads · ${m.recipients?.filter(r => r.status === 'awaiting_outcome').length || 0} awaiting final response · ` : `${m.sent}/${m.total} sent · `}${m.simulated ? 'simulation mode · ' : ''}Status: ${esc(m.status)}${m.nextRunAt ? ` · next run ${fmt(m.nextRunAt)}` : ''}${m.failed ? ` · ${m.failed} failed` : ''}${m.errors?.filter(error => String(error).includes('Address problem:')).length ? ` · <b style="color:#dc2626">${m.errors.filter(error => String(error).includes('Address problem:')).length} address problem(s)</b>` : ''}${m.skipped ? ` · ${m.skipped} skipped` : ''}${m.recipients?.filter(r => r.status === 'review').length ? ` · ${m.recipients.filter(r => r.status === 'review').length} uncertain delivery(ies)` : ''}</small>
-        ${m.type === 'sequence' ? `<div class="actions"><button class="btn small" onclick="sequenceAction('${m.id}','${m.status === 'active' ? 'pause' : m.status === 'paused' ? (m.startedAt ? 'resume' : 'start') : ''}')" ${['active','paused'].includes(m.status) ? '' : 'disabled'}>${m.status === 'active' ? 'Pause' : m.status === 'paused' ? (m.startedAt ? 'Resume' : 'Start') : 'Start'}</button><button class="btn small" onclick="editSequence('${m.id}')" ${['paused','stopped'].includes(m.status) ? '' : 'disabled'}>Edit</button><button class="btn small danger" onclick="sequenceAction('${m.id}','stop')" ${['active','paused'].includes(m.status) ? '' : 'disabled'}>Stop</button></div>` : ''}
+        ${m.type === 'sequence' ? `<div class="actions"><button class="btn small" onclick="sequenceAction('${m.id}','${m.status === 'active' ? 'pause' : m.status === 'paused' ? (m.startedAt ? 'resume' : 'start') : ''}')" ${['active','paused'].includes(m.status) ? '' : 'disabled'}>${m.status === 'active' ? 'Pause' : m.status === 'paused' ? (m.startedAt ? 'Resume' : 'Start') : 'Start'}</button><button class="btn small" onclick="rescheduleSequence('${m.id}')" ${['active','paused','interrupted'].includes(m.status) ? '' : 'disabled'}>Schedule</button><button class="btn small" onclick="editSequence('${m.id}')" ${['paused','stopped'].includes(m.status) ? '' : 'disabled'}>Edit</button><button class="btn small danger" onclick="sequenceAction('${m.id}','stop')" ${['active','paused'].includes(m.status) ? '' : 'disabled'}>Stop</button></div>` : ''}
         ${m.errors && m.errors.length ? `<details><summary>${m.errors.filter(error => String(error).includes('Address problem:')).length ? `${m.errors.filter(error => String(error).includes('Address problem:')).length} address problem(s) · ` : ''}${m.errors.length} send error(s)</summary>${m.errors.map(e => `<div class="empty"${String(e).includes('Address problem:') ? ' style="border-left:3px solid #dc2626;padding-left:10px;color:#b91c1c"' : ''}>${esc(e)}</div>`).join('')}</details>` : ''}</div>`).join('') || '<div class="empty">No campaigns yet.</div>'}
     </div>
   </div>`;
@@ -1439,6 +1439,24 @@ async function editSequence(id) {
   }
   try { await api(`/campaigns/${id}/action`, 'POST', { action: 'edit', steps }); toast('Sequence updated'); await renderMail(); }
   catch (e) { toast(e.message); }
+}
+async function rescheduleSequence(id) {
+  const campaign = (await api('/campaigns')).find(c => c.id === id);
+  if (!campaign) return;
+  const current = campaign.nextRunAt ? toLocalInput(campaign.nextRunAt).replace('T', ' ') : '';
+  const value = prompt(
+    'Enter the next run date and time.\nFormat: YYYY-MM-DD HH:mm\nExample: 2026-12-26 15:30\n\nLater follow-ups remain 48 hours apart.',
+    current
+  );
+  if (!value) return;
+  const normalized = value.trim().replace(' ', 'T');
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return toast('Enter a valid date and time.');
+  try {
+    await api(`/campaigns/${encodeURIComponent(id)}/schedule`, 'POST', { nextRunAt: date.toISOString() });
+    toast(`Next run changed to ${fmt(date.toISOString())}`);
+    await renderMail();
+  } catch (error) { toast(error.message); }
 }
 async function audCount() {
   const audience = $('#m_aud')?.value;

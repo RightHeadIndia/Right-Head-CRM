@@ -1461,6 +1461,12 @@ test('follow-up sequences support controls, edits, and stop on a reply or replie
   assert.ok(firstStepDelay >= 0 && firstStepDelay < 5000, 'initial email is due immediately');
   action = await call('POST', `/api/campaigns/${created.json.id}/action`, { action: 'pause' });
   assert.equal(action.json.status, 'paused');
+  action = await call('POST', `/api/campaigns/${created.json.id}/schedule`, {
+    nextRunAt: '2026-12-26T10:30:00.000Z'
+  });
+  assert.equal(action.status, 200);
+  assert.equal(action.json.nextRunAt, '2026-12-26T10:30:00.000Z');
+  assert.equal(action.json.recipients[0].runAt, '2026-12-26T10:30:00.000Z');
   steps[0].subject = 'Edited initial email for {{name}}';
   action = await call('POST', `/api/campaigns/${created.json.id}/action`, { action: 'edit', steps });
   assert.equal(action.json.steps[0].subject, steps[0].subject);

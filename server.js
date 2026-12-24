@@ -144,6 +144,13 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use((req, res, next) => {
+  if (req.path === '/index.html' || req.path === '/app.js') {
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  }
+  next();
+});
+
 // Ensure queued PostgreSQL writes have committed before a response is sent.
 app.use((req, res, next) => {
   if (!usingPostgres) return next();
@@ -3225,11 +3232,55 @@ app.post('/api/sequences', (req, res) => {
   };
   db.campaigns.push(campaign); save(db); res.json(campaign);
 });
+app.post('/api/campaigns/:id/schedule', asyncRoute(async (req, res) => {
+  const db = load();
+  const campaign = db.campaigns.find(item => item.id === req.params.id && item.type === 'sequence');
+  if (!campaign) return res.status(404).json({ error: 'sequence not found' });
+  if (!['active', 'paused', 'interrupted'].includes(campaign.status)) {
+    return res.status(409).json({ error: 'Only an active or paused sequence can be rescheduled.' });
+  }
+  const raw = req.body?.nextRunAt;
+  const nextRun = typeof raw === 'string' ? new Date(raw) : null;
+  if (!nextRun || Number.isNaN(nextRun.getTime())) {
+    return res.status(400).json({ error: 'Choose a valid next run date and time.' });
+  }
+  const remaining = campaign.recipients.filter(recipient =>
+    ['active', 'retry', 'awaiting_outcome'].includes(recipient.status)
+  );
+  if (!remaining.length) return res.status(409).json({ error: 'This sequence has no remaining email steps.' });
+  const firstStepDay = Math.min(...remaining.map(recipient =>
+    campaign.steps[recipient.nextStep]?.day ?? 0
+  ));
+  for (const recipient of remaining) {
+    const dueDay = campaign.steps[recipient.nextStep]?.day ?? 0;
+    recipient.retryAt = '';
+    recipient.runAt = new Date(nextRun.getTime() + (dueDay - firstStepDay) * 864e5).toISOString();
+  }
+  campaign.nextRunAt = nextRun.toISOString();
+  campaign.updatedAt = now();
+  save(db);
+  await flush(database);
+  res.json(campaign);
+}));
 app.post('/api/campaigns/:id/action', (req, res) => {
   const db = load(), c = db.campaigns.find(x => x.id === req.params.id);
   if (!c || c.type !== 'sequence') return res.status(404).json({ error: 'sequence not found' });
   const { action } = req.body || {};
-  if (action === 'edit') {
+  if (action === 'reschedule') {
+    if (!['active', 'paused', 'interrupted'].includes(c.status)) return res.status(409).json({ error: 'Only an active or paused sequence can be rescheduled.' });
+    const raw = req.body?.nextRunAt;
+    const nextRun = typeof raw === 'string' ? new Date(raw) : null;
+    if (!nextRun || Number.isNaN(nextRun.getTime())) return res.status(400).json({ error: 'Choose a valid next run date and time.' });
+    const remaining = c.recipients.filter(r => ['active', 'retry', 'awaiting_outcome'].includes(r.status));
+    if (!remaining.length) return res.status(409).json({ error: 'This sequence has no remaining email steps.' });
+    const baseStepDay = Math.min(...remaining.map(r => c.steps[r.nextStep]?.day ?? 0));
+    for (const recipient of remaining) {
+      const dueDay = c.steps[recipient.nextStep]?.day ?? 0;
+      recipient.retryAt = '';
+      recipient.runAt = new Date(nextRun.getTime() + (dueDay - baseStepDay) * 864e5).toISOString();
+    }
+    c.nextRunAt = nextRun.toISOString();
+  } else if (action === 'edit') {
     if (!validSequenceSteps(req.body.steps)) return res.status(400).json({ error: 'Provide five valid sequence emails.' });
     if (!['paused', 'stopped'].includes(c.status)) return res.status(409).json({ error: 'Pause the sequence before editing it.' });
     c.steps = req.body.steps.map((s, i) => ({ day: SEQUENCE_DAYS[i], subject: s.subject.trim(), body: s.body.trim() }));
