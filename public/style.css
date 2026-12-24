@@ -2480,7 +2480,26 @@ td select { font-size: 14.5px; }
 
 /* Resizable columns are scoped to the client dashboard table. */
 .table-wrap > table.client-table { width: 100%; min-width: max(100%, 2053px); table-layout: fixed; }
-.client-table-wrap { min-height: 180px; max-height: min(90vh, calc(100vh - 170px)); overflow: auto; overscroll-behavior: contain; }
+.client-table-wrap {
+  min-height: 180px;
+  max-height: min(90vh, calc(100vh - 170px));
+  overflow: auto;
+  overflow-x: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  scroll-behavior: smooth;
+}
+.client-table-wrap::-webkit-scrollbar { width: 10px; height: 10px; }
+.client-table-wrap::-webkit-scrollbar-track { background: transparent; }
+.client-table-wrap::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--line);
+  background-clip: padding-box;
+}
+.client-table-wrap::-webkit-scrollbar-thumb:hover { background: var(--muted-light); background-clip: padding-box; }
 .table-wrap > table.client-table th,
 .table-wrap > table.client-table td { width: auto; min-width: 0; }
 .client-table th { position: sticky; top: 0; z-index: 3; padding: 12px 18px 12px 14px; border-right: 1px solid var(--line); background: var(--card-hover); white-space: nowrap; }
@@ -2505,6 +2524,50 @@ td select { font-size: 14.5px; }
 .client-column-resizer:hover::after, .client-column-resizer:focus-visible::after { background: var(--blue); }
 .client-column-resizer:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 body.resizing-client-column { cursor: col-resize; user-select: none; }
+
+.client-table th:nth-child(1),
+.client-table td:nth-child(1) {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  background: var(--card-hover);
+  box-shadow: 1px 0 0 var(--line-subtle);
+}
+.client-table th:nth-child(1) { z-index: 9; text-align: center; }
+.client-table td:nth-child(1) { background: var(--card); }
+.client-table tbody tr:hover td:nth-child(1),
+.client-table tbody tr:focus-within td:nth-child(1) { background: var(--card-hover); }
+
+.client-table th:nth-child(2),
+.client-table td:nth-child(2) {
+  position: sticky;
+  left: 48px;
+  z-index: 4;
+  background: var(--card-hover);
+  box-shadow: 3px 0 8px rgba(15, 35, 52, .05);
+}
+.client-table th:nth-child(2) { z-index: 8; }
+.client-table td:nth-child(2) { background: var(--card); }
+.client-table tbody tr:hover td:nth-child(2),
+.client-table tbody tr:focus-within td:nth-child(2) { background: var(--card-hover); }
+
+.client-table th:last-child,
+.client-table td:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 5;
+  background: var(--card-hover);
+  box-shadow: -3px 0 8px rgba(15, 35, 52, .06);
+}
+.client-table th:last-child { z-index: 9; text-align: center; }
+.client-table td:last-child { background: var(--card); }
+.client-table tbody tr:hover td:last-child,
+.client-table tbody tr:focus-within td:last-child { background: var(--card-hover); }
+
+.client-table thead th:nth-child(11),
+.client-table thead th:last-child {
+  text-align: center;
+}
 .client-filter-row .client-date-filter { display:grid; min-width:0; gap:4px; color:var(--muted); font-size:12px; font-weight:600; }
 
 /* Dashboard cards stay compact while keeping their accent easy to scan. */

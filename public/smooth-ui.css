@@ -1,0 +1,79 @@
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body,
+  button,
+  input,
+  select,
+  textarea,
+  a,
+  .panel,
+  .card,
+  tr,
+  dialog {
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      box-shadow 160ms ease,
+      opacity 140ms ease,
+      transform 160ms ease;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:not(:disabled):active,
+  [role="button"]:active,
+  a:active {
+    transform: translateY(1px) scale(.985);
+  }
+
+  .smooth-pointer-ring {
+    position: fixed;
+    z-index: 2147483647;
+    left: 0;
+    top: 0;
+    width: 28px;
+    height: 28px;
+    border: 1.5px solid rgba(27, 99, 185, .55);
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate3d(-100px, -100px, 0);
+    will-change: transform;
+  }
+
+  .smooth-pointer-ring.is-hovering {
+    width: 38px;
+    height: 38px;
+    border-color: rgba(232, 93, 50, .7);
+  }
+
+  .smooth-pointer-ring.is-clicking {
+    transform: translate3d(var(--smooth-x), var(--smooth-y), 0) scale(.78);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+
+  .smooth-pointer-ring {
+    display: none;
+  }
+}

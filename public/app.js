@@ -104,7 +104,7 @@ function filterCommunicationSummary(value) {
   }
   openClientsWithFilter({ communication: value, ...(page === 'dashboard' && dashDateRange.from && dashDateRange.from === dashDateRange.to ? { dateAdded: dashDateRange.from } : {}) });
 }
-const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v9';
+const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v10';
 const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 130, 135, 220, 170, 190, 155, 155, 240, 220];
 const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 100, 82, 150, 95, 120, 110, 110, 140, 220];
 const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 230, 260, 340, 230, 300, 300, 250, 600, 220];
@@ -820,14 +820,12 @@ $('#search').addEventListener('input', () => {
 async function quick(id, patch) {
   try {
     const current = clients.find(c => c.id === id);
-    if (current) {
-      Object.assign(current, patch);
-      if (patch.followUp !== undefined) current.followUp = patch.followUp;
-      renderNav(); render();
-    }
     const updated = await api('/clients/' + id, 'PUT', { ...patch, expectedUpdatedAt: current?.updatedAt || current?.createdAt || '' });
     const index = clients.findIndex(c => c.id === id);
     if (index >= 0) clients[index] = updated;
+    if (editingClientUpdatedAt && id === $('#modalBox')?.dataset?.clientId) {
+      editingClientUpdatedAt = updated.updatedAt || updated.createdAt || '';
+    }
     renderNav(); render();
     toast('Updated');
   } catch (error) {
@@ -975,6 +973,7 @@ let editingClientUpdatedAt = '';
 async function openClient(id) {
   const c = id ? clients.find(x => x.id === id) : {};
   editingClientUpdatedAt = id ? (c?.updatedAt || c?.createdAt || '') : '';
+  $('#modalBox').dataset.clientId = id || '';
   const acts = id ? await api(`/clients/${id}/activities`) : [];
   const sentEmails = acts.filter(activity => activity.type === 'mail').sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   const latestEmail = sentEmails[0];
@@ -983,6 +982,7 @@ async function openClient(id) {
     <h2 style="margin:0">${id ? esc(c.name) : 'Add Client'}</h2>
     <button class="btn small" onclick="closeModal()" title="Close" style="border:0;background:transparent;font-size:22px;cursor:pointer;color:var(--muted);padding:0 6px;line-height:1">&times;</button>
   </div>
+  <div id="f_saveError" class="form-error" role="alert" hidden></div>
   <div class="form">
     <div><label>Name *</label><input id="f_name" value="${esc(c.name)}"></div>
     <div><label>Company</label><input id="f_company" value="${esc(c.company)}"></div>
@@ -1020,10 +1020,15 @@ async function openClient(id) {
     ${acts.map(a => formatClientActivity(a)).join('') || '<div class="empty">No activity yet.</div>'}</div>` : ''}`;
   $('#modal').classList.remove('hidden');
 }
-function closeModal() { $('#modal').classList.add('hidden'); }
+function closeModal() {
+  $('#modal').classList.add('hidden');
+  delete $('#modalBox').dataset.clientId;
+}
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
 async function saveClient(id) {
+  const existingWarning = $('#f_saveError');
+  if (existingWarning) existingWarning.hidden = true;
   const saveButton = [...$('#modalBox').querySelectorAll('button')].find(button => button.textContent.trim() === 'Save');
   if (saveButton?.disabled) return;
   if (saveButton) { saveButton.disabled = true; saveButton.textContent = 'Saving…'; }
@@ -1035,8 +1040,7 @@ async function saveClient(id) {
     stage: $('#f_stage').value, notes: $('#f_notes').value, optedOut: $('#f_optedOut').checked,
     emailShared: $('#f_emailShared').value === 'true', credentialsShared: $('#f_credentialsShared').value === 'true',
     followUp: $('#f_follow').value ? new Date($('#f_follow').value).toISOString() : '',
-    ...($('#f_comm').value ? { communicationStatus: $('#f_comm').value } : {}),
-    ...(id ? { expectedUpdatedAt: editingClientUpdatedAt } : {})
+    ...($('#f_comm').value ? { communicationStatus: $('#f_comm').value } : {})
   };
   if (!body.name) {
     if (saveButton) { saveButton.disabled = false; saveButton.textContent = 'Save'; }
@@ -1052,16 +1056,18 @@ async function saveClient(id) {
   catch (error) {
     if (saveButton) { saveButton.disabled = false; saveButton.textContent = 'Save'; }
     if (error.status === 409) {
-      if (confirm(`${error.message}\n\nOK reloads the latest client and discards these unsaved form edits. Cancel keeps your edits open.`)) {
-        if (error.data?.latest) {
-          const index = clients.findIndex(client => client.id === id);
-          if (index >= 0) clients[index] = error.data.latest;
-        }
-        closeModal();
-        await refresh().catch(() => {});
-        if (id) await openClient(id);
-        renderNav(); render();
+      const latest = error.data?.latest;
+      if (latest) {
+        const index = clients.findIndex(client => client.id === id);
+        if (index >= 0) clients[index] = latest;
+        editingClientUpdatedAt = latest.updatedAt || latest.createdAt || '';
       }
+      const warning = $('#f_saveError');
+      if (warning) {
+        warning.textContent = 'This client changed after the form opened. Your unsaved fields are still here. Review the latest value if needed, then click Save again.';
+        warning.hidden = false;
+      }
+      toast('Client changed. Your edits are retained; save again to continue.');
       return;
     }
     toast(error.message || 'Could not save this client');
@@ -1071,6 +1077,7 @@ async function saveClient(id) {
   const savedIndex = clients.findIndex(client => client.id === savedClient.id);
   if (savedIndex >= 0) clients[savedIndex] = savedClient;
   else clients.unshift(savedClient);
+  editingClientUpdatedAt = savedClient.updatedAt || savedClient.createdAt || '';
   closeModal();
   if (!id) { $('#search').value = ''; page = 'clients'; location.hash = 'clients'; }
   renderNav(); render();

@@ -959,6 +959,7 @@ test('tasks, deals, templates, reports, exports', async () => {
   assert.equal(rep.deals.wonValue, 50000);
   const csv = await call('GET', '/api/export/clients.csv');
   assert.match(csv.text, /^\ufeff?name,company,phone/);
+  assert.match(csv.text, /,location,website,stage,/);
   assert.match(csv.text, /callStatus,emailShared,credentialsShared/);
   assert.equal((await call('GET', '/api/export/hack')).status, 404);
   const del = await call('DELETE', '/api/clients/' + amit.id);

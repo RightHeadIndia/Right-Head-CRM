@@ -348,7 +348,13 @@ app.use((req, res, next) => {
 });
 // The Excel reader is served from node_modules because the Content-Security-Policy above blocks scripts from other sites.
 app.get('/vendor/xlsx.full.min.js', (req, res) => res.sendFile(path.join(__dirname, 'node_modules', 'xlsx', 'dist', 'xlsx.full.min.js')));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+  etag: true,
+  lastModified: true,
+  setHeaders(res, filePath) {
+    if (/\.(html|js|css)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
+  }
+}));
 
 // Keep the existing route modules' load/save interface while persisting every
 // collection in SQLite transactions. The database module imports db.json once.
