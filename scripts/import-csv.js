@@ -45,13 +45,15 @@ const HEADER_ALIASES = {
   ],
   emailShared: ['emailshared', 'emailsharedyn', 'emailsharedyesno', 'emailsharedyesorn'],
   remark: ['remark', 'remarks'], notes: ['notes', 'note', 'comments', 'comment'],
+  details: ['details', 'extradetails', 'additionaldetails', 'customdetails', 'otherdetails', 'clientdetails', 'information'],
+  totalTurns: ['totalturn', 'totalturns', 'totaltalkturn', 'turn', 'turns', 'turncount', 'numberofturns', 'contactturn', 'contactturns'],
   meetingStatus: ['meetingstatus'], kanakNotes: ['kanaknotes'], avvniNotes: ['avvninotes'], emailSent: ['emailsent', 'emailsentyn']
 };
 for (let n = 1; n <= 12; n++) HEADER_ALIASES['reminder' + n] = ['reminder' + n];
 const HEADER_LOOKUP = {};
 Object.entries(HEADER_ALIASES).forEach(([field, list]) => list.forEach(a => { HEADER_LOOKUP[a] = field; }));
 
-const CLIENT_TEXT_LIMITS = { name: 200, company: 200, phone: 50, email: 254, source: 500, location: 200, notes: 6000, followUp: 40, lastReply: 6000 };
+const CLIENT_TEXT_LIMITS = { name: 200, company: 200, phone: 50, email: 254, source: 500, location: 200, notes: 6000, details: 6000, followUp: 40, lastReply: 6000 };
 const STAGES = ['new', 'contacted', 'replied', 'onboarded', 'rejected'];
 const CALLS = ['not_called', 'connected', 'no_answer', 'busy', 'callback'];
 
@@ -159,7 +161,7 @@ async function importCsvFile(filePath) {
   const now = () => new Date().toISOString();
   const digits = v => { const d = String(v || '').replace(/\D/g, ''); return d.length > 10 ? d.slice(-10) : d; };
 
-  let added = 0, skipped = 0;
+  let added = 0, updated = 0, skipped = 0;
   const reasons = {};
   const skip = why => { skipped++; reasons[why] = (reasons[why] || 0) + 1; };
 
@@ -177,6 +179,12 @@ async function importCsvFile(filePath) {
       const v = raw['reminder' + n];
       if (v) extras.push(`Reminder ${n}: ${v}`);
     }
+    let totalTurns = 0;
+    if (raw.totalTurns !== undefined && raw.totalTurns !== null && String(raw.totalTurns).trim()) {
+      const parsedTurns = Number(raw.totalTurns);
+      if (Number.isInteger(parsedTurns) && parsedTurns >= 0 && parsedTurns <= 100000) totalTurns = parsedTurns;
+      else extras.push(`Total Turns as written: ${raw.totalTurns}`);
+    }
     const existingNotes = raw.notes ? String(raw.notes).trim() : '';
     const fullNotes = [existingNotes, ...extras, ...(raw.other || [])].filter(Boolean).join(' | ');
 
@@ -187,6 +195,7 @@ async function importCsvFile(filePath) {
       if (text) r[field] = text.slice(0, limit);
     }
     if (raw.location) r.location = String(raw.location).trim().slice(0, CLIENT_TEXT_LIMITS.location);
+    if (raw.details) r.details = String(raw.details).trim().slice(0, CLIENT_TEXT_LIMITS.notes);
     if (raw.link && !r.source) r.source = String(raw.link).trim().slice(0, CLIENT_TEXT_LIMITS.source);
     if (fullNotes) r.notes = fullNotes.slice(0, CLIENT_TEXT_LIMITS.notes);
 
@@ -201,7 +210,33 @@ async function importCsvFile(filePath) {
 
     const email = String(r.email || '').toLowerCase(), phone = digits(r.phone);
     const dup = db.clients.find(c => (email && String(c.email || '').toLowerCase() === email) || (phone && digits(c.phone) === phone));
-    if (dup) { skip('same email or phone already exists'); continue; }
+    if (dup) {
+      let changed = false;
+      if (r.website !== undefined && String(dup.website || '') !== r.website) {
+        dup.website = r.website;
+        changed = true;
+      }
+      if (r.details !== undefined && String(dup.details || '') !== r.details) {
+        dup.details = r.details;
+        changed = true;
+      }
+      if (r.location !== undefined && String(dup.location || '') !== r.location) {
+        dup.location = r.location;
+        changed = true;
+      }
+      if (totalTurns !== 0 && dup.totalTurns !== totalTurns) {
+        dup.totalTurns = totalTurns;
+        changed = true;
+      }
+      if (changed) {
+        dup.updatedAt = now();
+        db.activities.push({ id: uid(), clientId: dup.id, type: 'record', note: 'Updated from CSV import', at: now() });
+        updated++;
+      } else {
+        skip('same email or phone already exists');
+      }
+      continue;
+    }
 
     let createdAt = now();
     if (raw.dateadded) {
@@ -218,6 +253,8 @@ async function importCsvFile(filePath) {
       source: r.source || 'import',
       location: r.location || '',
       notes: r.notes || '',
+      details: r.details || '',
+      totalTurns,
       stage: STAGES.includes(raw.stage) ? raw.stage : 'new',
       callStatus: CALLS.includes(importedCallStatus) ? importedCallStatus : 'not_called',
       emailShared: emailShared ?? false,
@@ -238,6 +275,7 @@ async function importCsvFile(filePath) {
 
   console.log(`\nImport Summary:`);
   console.log(`  Successfully added: ${added} client(s)`);
+  console.log(`  Successfully updated: ${updated} client(s)`);
   console.log(`  Skipped:            ${skipped} row(s)`);
   if (Object.keys(reasons).length) {
     console.log(`  Skip breakdown:`);

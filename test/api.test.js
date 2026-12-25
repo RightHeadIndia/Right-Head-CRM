@@ -930,6 +930,8 @@ test('import supports Google Sheet columns: location, link, and custom fields', 
       email: 'priya@nextgen.com',
       location: 'Bangalore',
       source: 'https://linkedin.com/in/priyasharma',
+      details: 'Interested in the Pune sales opening',
+      totalTurns: 4,
       notes: 'S No: 101 | Date Added: 18/10/2026 | Location: Bangalore | Credentials Shared: Y',
       dateAdded: '2026-10-18T00:00:00.000Z'
     }
@@ -942,8 +944,24 @@ test('import supports Google Sheet columns: location, link, and custom fields', 
   assert.ok(found);
   assert.equal(found.location, 'Bangalore');
   assert.equal(found.source, 'https://linkedin.com/in/priyasharma');
+  assert.equal(found.details, 'Interested in the Pune sales opening');
+  assert.equal(found.totalTurns, 4);
   assert.match(found.notes, /Credentials Shared: Y/);
   assert.equal(found.createdAt, '2026-10-18T00:00:00.000Z');
+});
+
+test('import updates website for an existing client matched by email or phone', async () => {
+  const existing = (await call('GET', '/api/clients')).json.find(c => c.name === 'Priya Sharma');
+  assert.ok(existing);
+  const r = await call('POST', '/api/clients/import', [{
+    name: 'Priya Sharma',
+    email: 'priya@nextgen.com',
+    website: 'https://nextgenretail.com'
+  }]);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.updated, 1);
+  const updated = (await call('GET', '/api/clients')).json.find(c => c.id === existing.id);
+  assert.equal(updated.website, 'https://nextgenretail.com');
 });
 
 test('tasks, deals, templates, reports, exports', async () => {

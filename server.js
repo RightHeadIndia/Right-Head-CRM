@@ -598,7 +598,7 @@ const EMAIL_FOLLOW_UP_HOURS = 48;
 const LEGACY_SEQUENCE_DAYS = [1, 2, 4, 7, 10];
 const PREVIOUS_SEQUENCE_DAYS = [1, 3, 5, 7, 9];
 const SEQUENCE_DAYS = [0, 2, 4, 6, 8];
-const CLIENT_TEXT_LIMITS = { name: 200, company: 200, phone: 50, email: 254, website: 500, source: 500, location: 200, notes: 6000, followUp: 40, lastReply: 6000 };
+const CLIENT_TEXT_LIMITS = { name: 200, company: 200, phone: 50, email: 254, website: 500, source: 500, location: 200, notes: 6000, details: 6000, followUp: 40, lastReply: 6000 };
 const COMMUNICATION_BUCKETS = [
   'not_contacted',
   'connected',
@@ -641,7 +641,7 @@ function emailAddresses(client) {
 function sameEmail(a, b) { return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(); }
 function cleanClientInput(value, partial = false) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: 'client data must be an object' };
-  const fields = { name: 200, company: 200, location: 200, phone: 50, email: 254, website: 500, source: 500, notes: 6000, followUp: 40, lastReply: 6000 };
+  const fields = { name: 200, company: 200, location: 200, phone: 50, email: 254, website: 500, source: 500, notes: 6000, details: 6000, followUp: 40, lastReply: 6000 };
   const clean = {};
   for (const field of ['emailShared', 'credentialsShared']) {
     if (value[field] === undefined) continue;
@@ -661,6 +661,17 @@ function cleanClientInput(value, partial = false) {
     if (value[field] === null) { clean[field] = ''; continue; }
     if (typeof value[field] !== 'string' && typeof value[field] !== 'number') return { error: `${field} must be text` };
     clean[field] = String(value[field]).trim().slice(0, max);
+  }
+  if (value.totalTurns !== undefined) {
+    if (value.totalTurns === null || value.totalTurns === '') {
+      clean.totalTurns = 0;
+    } else if (typeof value.totalTurns !== 'number' && typeof value.totalTurns !== 'string') {
+      return { error: 'totalTurns must be a whole number' };
+    } else {
+      const totalTurns = Number(value.totalTurns);
+      if (!Number.isInteger(totalTurns) || totalTurns < 0 || totalTurns > 100000) return { error: 'totalTurns must be a whole number from 0 to 100000' };
+      clean.totalTurns = totalTurns;
+    }
   }
   if (!partial && !clean.name) return { error: 'name is required' };
   if (clean.name !== undefined && !clean.name) return { error: 'name is required' };
@@ -742,11 +753,11 @@ function log(db, clientId, type, note, details) {
   const client = db.clients.find(item => item.id === clientId);
   db.activities.push({ id: uid(), clientId, ...(client ? { clientName: client.name } : {}), type, note: String(note || ''), ...(details ? { details } : {}), at: now() });
 }
-const CLIENT_AUDIT_FIELDS = ['name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'website', 'source', 'dateAdded', 'stage', 'callStatus', 'communicationStatus', 'emailShared', 'credentialsShared', 'followUp', 'notes', 'optedOut', 'lastReply'];
+const CLIENT_AUDIT_FIELDS = ['name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'website', 'source', 'dateAdded', 'stage', 'callStatus', 'communicationStatus', 'emailShared', 'credentialsShared', 'followUp', 'notes', 'details', 'totalTurns', 'optedOut', 'lastReply'];
 const CLIENT_AUDIT_LABELS = {
   name: 'Name', company: 'Company', location: 'Location', phone: 'Phone', email: 'Email',
   alternateEmails: 'Additional emails', website: 'Website', source: 'Source', dateAdded: 'Date added', stage: 'Stage', callStatus: 'Call status',
-  communicationStatus: 'Communication status', emailShared: 'Email shared', credentialsShared: 'Credentials shared', followUp: 'Follow-up', notes: 'Notes',
+  communicationStatus: 'Communication status', emailShared: 'Email shared', credentialsShared: 'Credentials shared', followUp: 'Follow-up', notes: 'Notes', details: 'Additional details', totalTurns: 'Total turns',
   optedOut: 'Email opt-out', lastReply: 'Last reply'
 };
 function clientAuditSnapshot(client) {
@@ -783,7 +794,7 @@ function applyClientUpdate(db, client, patch) {
   const before = clientAuditSnapshot(client);
   const fields = [
     'name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'website', 'source',
-    'notes', 'followUp', 'lastReply', 'dateAdded', 'optedOut', 'communicationStatus',
+    'notes', 'details', 'totalTurns', 'followUp', 'lastReply', 'dateAdded', 'optedOut', 'communicationStatus',
     'emailShared', 'credentialsShared'
   ];
   fields.forEach(field => { if (patch[field] !== undefined) client[field] = patch[field]; });
@@ -1711,7 +1722,7 @@ app.post('/api/ta-cv-shares/bulk-delete', asyncRoute(async (req, res) => {
 app.post('/api/ta-cv-shares/bulk-update', asyncRoute(async (req, res) => {
   const ids = req.body?.ids;
   if (!Array.isArray(ids) || !ids.length || ids.length > 10000 || ids.some(id => typeof id !== 'string')) return res.status(400).json({ error: 'Select between 1 and 10,000 CV shares to update.' });
-  const db = await loadFresh(['taCvShares', 'taRecruiters']), account = recruiterOnly(req, res, db); if (account === false) return;
+  const db = await loadFresh(['taCvShares']), account = recruiterOnly(req, res, db); if (account === false) return;
   if (account && ids.some(id => { const row = db.taCvShares.find(item => item.id === id); return row && String(row.recruiter || '').toLowerCase() !== account.name.toLowerCase(); })) return res.status(404).json({ error: 'One or more selected CV shares were not found.' });
   const hasStage = typeof req.body?.cvStage === 'string';
   const { clean, error } = cleanCvShareInput(hasStage ? { cvStage: req.body.cvStage } : { recruiter: account ? account.name : req.body?.recruiter }, true);
@@ -1732,7 +1743,7 @@ app.post('/api/ta-cv-shares/bulk-update', asyncRoute(async (req, res) => {
   res.json({ updated });
 }));
 app.put('/api/ta-cv-shares/:id', asyncRoute(async (req, res) => {
-  const db = await loadFresh(['taCvShares', 'taRecruiters']), account = recruiterOnly(req, res, db); if (account === false) return;
+  const db = await loadFresh(['taCvShares']), account = recruiterOnly(req, res, db); if (account === false) return;
   const record = db.taCvShares.find(item => item.id === req.params.id);
   if (!record || (account && String(record.recruiter || '').toLowerCase() !== account.name.toLowerCase())) return res.status(404).json({ error: 'CV share was not found.' });
   const { clean, error } = cleanCvShareInput(account ? { ...req.body, recruiter: account.name } : req.body, true);
@@ -2222,6 +2233,8 @@ app.post('/api/clients', asyncRoute(async (req, res) => {
     credentialsShared: b.credentialsShared || false,
     source: b.source || '',
     notes: b.notes || '',
+    details: b.details || '',
+    totalTurns: b.totalTurns ?? 0,
     stage: b.stage || 'new',
     callStatus: b.callStatus || 'not_called',
     followUp: b.followUp || '',
@@ -2550,6 +2563,7 @@ app.post('/api/clients/import', (req, res) => {
 
   const db = load();
   let added = 0;
+  let updated = 0;
   let skipped = 0;
   const reasons = {};
 
@@ -2620,6 +2634,12 @@ app.post('/api/clients/import', (req, res) => {
       extra.push(`Follow-up as written: ${r.followUp}`);
       delete r.followUp;
     }
+    if (raw.details !== undefined && raw.details !== null) r.details = String(raw.details).trim().slice(0, 6000);
+    if (raw.totalTurns !== undefined && raw.totalTurns !== null && raw.totalTurns !== '') {
+      const totalTurns = Number(raw.totalTurns);
+      if (Number.isInteger(totalTurns) && totalTurns >= 0 && totalTurns <= 100000) r.totalTurns = totalTurns;
+      else extra.push(`Total Turns as written: ${raw.totalTurns}`);
+    }
 
     if (extra.length) {
       r.notes = [r.notes, ...extra].filter(Boolean).join(' | ')
@@ -2641,7 +2661,45 @@ app.post('/api/clients/import', (req, res) => {
     );
 
     if (dup) {
-      return skip('same email or phone already exists');
+      let changed = false;
+      if (r.website !== undefined) {
+        const website = r.website.trim();
+        if (String(dup.website || '') !== website) {
+          dup.website = website;
+          changed = true;
+        }
+      }
+      if (r.details !== undefined) {
+        const details = r.details.trim();
+        if (String(dup.details || '') !== details) {
+          dup.details = details;
+          changed = true;
+        }
+      }
+      if (r.location !== undefined) {
+        const location = r.location.trim();
+        if (String(dup.location || '') !== location) {
+          dup.location = location;
+          changed = true;
+        }
+      }
+      if (r.totalTurns !== undefined) {
+        const totalTurns = Number(r.totalTurns);
+        if (Number.isInteger(totalTurns) && totalTurns >= 0 && totalTurns <= 100000 && dup.totalTurns !== totalTurns) {
+          dup.totalTurns = totalTurns;
+          changed = true;
+        }
+      }
+      if (changed) {
+        touchUpdatedAt(dup);
+        log(db, dup.id, 'record', 'Client record updated from spreadsheet import', {
+          changes: clientAuditChanges(null, clientAuditSnapshot(dup))
+        });
+        updated++;
+      } else {
+        skip('same email or phone already exists');
+      }
+      return;
     }
 
     const createdAt =
@@ -2659,11 +2717,13 @@ app.post('/api/clients/import', (req, res) => {
       email: r.email || '',
       alternateEmails: r.alternateEmails || [],
       optedOut: false,
-      communicationStatus: 'not_contacted',
+      communicationStatus: Object.hasOwn(COMMUNICATION, raw.communicationStatus) ? raw.communicationStatus : 'not_contacted',
       emailShared: r.emailShared || false,
       credentialsShared: r.credentialsShared || false,
       source: r.source || 'import',
       notes: r.notes || '',
+      details: r.details || '',
+      totalTurns: r.totalTurns ?? 0,
       stage: STAGES.includes(raw.stage) ? raw.stage : 'new',
       callStatus: CALLS.includes(raw.callStatus) ? raw.callStatus : 'not_called',
       followUp: r.followUp || '',
@@ -2678,7 +2738,7 @@ app.post('/api/clients/import', (req, res) => {
   });
 
   save(db);
-  res.json({ added, skipped, reasons });
+  res.json({ added, updated, skipped, reasons });
 });
 
 // ---------- dashboard ----------

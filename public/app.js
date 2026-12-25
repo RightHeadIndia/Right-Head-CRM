@@ -104,10 +104,10 @@ function filterCommunicationSummary(value) {
   }
   openClientsWithFilter({ communication: value, ...(page === 'dashboard' && dashDateRange.from && dashDateRange.from === dashDateRange.to ? { dateAdded: dashDateRange.from } : {}) });
 }
-const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v10';
-const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 130, 135, 220, 170, 190, 155, 155, 240, 220];
-const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 100, 82, 150, 95, 120, 110, 110, 140, 220];
-const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 230, 260, 340, 230, 300, 300, 250, 600, 220];
+const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v11';
+const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 130, 135, 220, 170, 190, 155, 155, 240, 220, 100, 220];
+const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 100, 82, 150, 95, 120, 110, 110, 140, 220, 70, 140];
+const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 230, 260, 340, 230, 300, 300, 250, 600, 220, 150, 600];
 function clientTableWidths() {
   try {
     const saved = JSON.parse(localStorage.getItem(CLIENT_TABLE_WIDTH_KEY) || 'null');
@@ -661,7 +661,7 @@ function renderList() {
       <button class="btn" onclick="clearClientSelection()">Clear selection</button>
     </div>
   </div>
-  <div class="table-wrap client-table-wrap"><table class="client-table"><colgroup>${CLIENT_TABLE_DEFAULT_WIDTHS.map((_, index) => `<col data-client-column="${index}">`).join('')}</colgroup><thead><tr>${clientHeader(0, 'Select', '<input id="selectVisibleClients" type="checkbox" aria-label="Select all visible clients" title="Select all visible clients" onchange="toggleVisibleClientSelection(this.checked)">')}${clientHeader(1, 'Client')}${clientHeader(2, 'Contact')}${clientHeader(3, 'Date Added')}${clientHeader(4, 'Stage')}${clientHeader(5, 'Communication status')}${clientHeader(6, 'Email shared')}${clientHeader(7, 'Credentials shared')}${clientHeader(8, 'Next follow-up')}${clientHeader(9, 'Last Updated')}${clientHeader(10, 'Remarks')}${clientHeader(11, 'Actions')}</tr></thead><tbody>
+  <div class="table-wrap client-table-wrap"><table class="client-table"><colgroup>${CLIENT_TABLE_DEFAULT_WIDTHS.map((_, index) => `<col data-client-column="${index}">`).join('')}</colgroup><thead><tr>${clientHeader(0, 'Select', '<input id="selectVisibleClients" type="checkbox" aria-label="Select all visible clients" title="Select all visible clients" onchange="toggleVisibleClientSelection(this.checked)">')}${clientHeader(1, 'Client')}${clientHeader(2, 'Contact')}${clientHeader(3, 'Date Added')}${clientHeader(4, 'Stage')}${clientHeader(5, 'Communication status')}${clientHeader(6, 'Email shared')}${clientHeader(7, 'Credentials shared')}${clientHeader(8, 'Next follow-up')}${clientHeader(9, 'Last Updated')}${clientHeader(10, 'Remarks')}${clientHeader(11, 'Total Turns')}${clientHeader(12, 'Additional Details')}${clientHeader(13, 'Actions')}</tr></thead><tbody>
   ${rows.map(c => `<tr class="row-${Object.hasOwn(STAGES, c.stage) ? c.stage : 'new'}">
     <td class="client-select-cell"><input class="client-row-select" type="checkbox" value="${esc(c.id)}" aria-label="Select ${esc(c.name)}" ${selectedClientIds.has(c.id) ? 'checked' : ''} onchange="toggleClientSelection('${c.id}',this.checked)"></td>
     <td><b>${esc(c.name)}</b><br><small style="color:var(--muted)">${esc(c.company)}${c.location ? ' · ' + esc(c.location) : ''}</small></td>
@@ -674,6 +674,8 @@ function renderList() {
     <td class="${isLate(c.followUp) ? 'late' : ''}">${displayDate(c.followUp, true)}</td>
     <td>${displayDate(c.updatedAt || c.createdAt)}</td>
     <td><textarea class="client-remarks-input" aria-label="Remarks for ${esc(c.name)}" placeholder="Add remarks..." maxlength="6000" rows="2" onchange="quick('${c.id}',{notes:this.value})">${esc(c.notes || '')}</textarea></td>
+    <td><input class="client-total-turns-input" type="number" min="0" max="100000" step="1" aria-label="Total turns for ${esc(c.name)}" value="${Number.isInteger(Number(c.totalTurns)) ? Number(c.totalTurns) : 0}" onchange="quick('${c.id}',{totalTurns:this.value === '' ? 0 : Number(this.value)})"></td>
+    <td><textarea class="client-remarks-input" aria-label="Additional details for ${esc(c.name)}" placeholder="Add details..." maxlength="6000" rows="2" onchange="quick('${c.id}',{details:this.value})">${esc(c.details || '')}</textarea></td>
     <td class="client-actions-cell"><div class="client-actions">
       <button class="btn small icon-action client-action-open" onclick="openClient('${c.id}')" title="Open client" aria-label="Open client">${CLIENT_ACTION_ICONS.open}</button>
       ${clientWebsiteUrl(c.website) ? `<a class="btn small icon-action client-action-website" href="${esc(clientWebsiteUrl(c.website))}" target="_blank" rel="noopener" title="Visit website" aria-label="Visit website">${CLIENT_ACTION_ICONS.website}</a>` : ''}
@@ -684,8 +686,7 @@ function renderList() {
       ${clientEmailAddresses(c).length && !c.optedOut ? `<button class="btn small icon-action client-action-email" onclick="openSendMailModal('${c.id}')" title="Send email" aria-label="Send email">${CLIENT_ACTION_ICONS.email}</button>` : ''}
       <button class="btn small icon-action danger client-action-delete" onclick="delClient('${c.id}')" title="Delete client" aria-label="Delete client">${CLIENT_ACTION_ICONS.delete}</button>
     </div></td>
-  </tr>`).join('') || '<tr><td colspan="12" class="empty">No clients in this view.</td></tr>'}
-  </tbody></table></div>${total > rows.length ? `<div class="actions" style="justify-content:center"><button class="btn" onclick="listLimit+=200;renderList()">Show more (${total - rows.length} not shown)</button></div>` : ''}`;
+  </tr>`).join('') || '<tr><td colspan="14" class="empty">No clients in this view.</td></tr>'}</tbody></table></div>${total > rows.length ? `<div class="actions" style="justify-content:center"><button class="btn" onclick="listLimit+=200;renderList()">Show more (${total - rows.length} not shown)</button></div>` : ''}`;
   initClientTableColumnResizers();
   updateClientSelectionUI();
   const tableWrapAfter = $('.client-table-wrap');
@@ -999,6 +1000,8 @@ async function openClient(id) {
     <div><label>Credentials shared</label><select id="f_credentialsShared"><option value="false" ${c.credentialsShared ? '' : 'selected'}>No</option><option value="true" ${c.credentialsShared ? 'selected' : ''}>Yes</option></select></div>
     <div class="full"><label>Next follow-up (reminder)</label><input type="datetime-local" id="f_follow" value="${toLocalInput(c.followUp)}"></div>
     <div class="full"><label>Remarks</label><textarea id="f_notes">${esc(c.notes)}</textarea></div>
+    <div><label>Total Turns</label><input id="f_totalTurns" type="number" min="0" max="100000" step="1" value="${Number.isInteger(Number(c.totalTurns)) ? Number(c.totalTurns) : 0}"></div>
+    <div class="full"><label>Additional Details</label><textarea id="f_details" maxlength="6000" placeholder="Add extra information, conversation details, or custom notes">${esc(c.details || '')}</textarea></div>
     <div class="full"><label style="display:flex;gap:8px;align-items:center"><input id="f_optedOut" type="checkbox" style="width:auto" ${c.optedOut ? 'checked' : ''}> Do not email this lead (opted out)</label></div>
   </div>
   <div class="actions">
@@ -1037,7 +1040,9 @@ async function saveClient(id) {
     alternateEmails: $('#f_alternateEmails').value.split(/[\s,;]+/).filter(Boolean),
     location: $('#f_location') ? $('#f_location').value : '', website: $('#f_website') ? $('#f_website').value : '', source: $('#f_source') ? $('#f_source').value : '',
     dateAdded: $('#f_dateAdded').value,
-    stage: $('#f_stage').value, notes: $('#f_notes').value, optedOut: $('#f_optedOut').checked,
+    stage: $('#f_stage').value, notes: $('#f_notes').value, details: $('#f_details').value,
+    totalTurns: $('#f_totalTurns').value === '' ? 0 : Number($('#f_totalTurns').value),
+    optedOut: $('#f_optedOut').checked,
     emailShared: $('#f_emailShared').value === 'true', credentialsShared: $('#f_credentialsShared').value === 'true',
     followUp: $('#f_follow').value ? new Date($('#f_follow').value).toISOString() : '',
     ...($('#f_comm').value ? { communicationStatus: $('#f_comm').value } : {})
@@ -1849,6 +1854,8 @@ async function renderSettings() {
           <span class="badge b-new" style="font-size:10.5px;">Communication</span>
           <span class="badge b-new" style="font-size:10.5px;">Call Outcome</span>
           <span class="badge b-new" style="font-size:10.5px;">Email Shared</span>
+          <span class="badge b-new" style="font-size:10.5px;">Additional Details</span>
+          <span class="badge b-new" style="font-size:10.5px;">Total Turns</span>
         </div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;align-items:center;">
@@ -1862,7 +1869,7 @@ async function renderSettings() {
           <input type="file" id="importFile" accept=".csv,.tsv,.xlsx,.xls" style="background:#fff;padding:6px 10px;font-size:12.5px;">
           <div style="display:flex;gap:8px;margin-top:6px;">
             <button class="btn primary small" onclick="importFile()">Upload &amp; Import</button>
-            <a class="btn small" href="data:text/csv;charset=utf-8,S%20No.%2CDate%20Added%2CName%2CWebsite%2CLink%2CCompany%20Name%2CLocation%2CPhone%20No%2CEmail%2CCredentials%20Shared%20Y%2F%20N%0A1%2C2026-10-18%2CAmit%20Sharma%2Chttps%3A%2F%2Fabc.com%2Chttps%3A%2F%2Flinkedin.com%2Fin%2Famit%2CABC%20Traders%2CMumbai%2C9876543210%2Camit%40abc.com%2CY" download="sample_client_data.csv">Sample CSV</a>
+            <a class="btn small" href="data:text/csv;charset=utf-8,S%20No.%2CDate%20Added%2CName%2CWebsite%2CLink%2CCompany%20Name%2CLocation%2CPhone%20No%2CEmail%2CCredentials%20Shared%20Y%2F%20N%2CAdditional%20Details%2CTotal%20Turns%0A1%2C2026-10-18%2CAmit%20Sharma%2Chttps%3A%2F%2Fabc.com%2Chttps%3A%2F%2Flinkedin.com%2Fin%2Famit%2CABC%20Traders%2CMumbai%2C9876543210%2Camit%40abc.com%2CY%2CInterested%20in%20the%20manager%20role%2C3" download="sample_client_data.csv">Sample CSV</a>
           </div>
         </div>
         <div>
@@ -1920,6 +1927,8 @@ const HEADER_ALIASES = {
   ],
   emailShared: ['emailshared', 'emailsharedyn', 'emailsharedyesno', 'emailsharedyesorn'],
   remark: ['remark', 'remarks'], notes: ['notes', 'note', 'comments', 'comment'],
+  details: ['details', 'extradetails', 'additionaldetails', 'customdetails', 'otherdetails', 'clientdetails', 'information'],
+  totalTurns: ['totalturn', 'totalturns', 'totaltalkturn', 'turn', 'turns', 'turncount', 'numberofturns', 'contactturn', 'contactturns'],
   meetingStatus: ['meetingstatus'], kanakNotes: ['kanaknotes'], avvniNotes: ['avvninotes'], emailSent: ['emailsent', 'emailsentyn']
 };
 for (let n = 1; n <= 12; n++) HEADER_ALIASES['reminder' + n] = ['reminder' + n];
@@ -2076,6 +2085,12 @@ function prepareImportRows(rawRows, defaults = {}) {
     if (r.location) row.location = r.location;
     if (r.website) row.website = r.website;
     if (r.source || r.link) row.source = r.source || r.link || '';
+    if (r.details) row.details = r.details;
+    if (r.totalTurns !== undefined) {
+      const totalTurns = Number(r.totalTurns);
+      if (Number.isInteger(totalTurns) && totalTurns >= 0 && totalTurns <= 100000) row.totalTurns = totalTurns;
+      else if (r.totalTurns) row.notes = [row.notes, `Total Turns as written: ${r.totalTurns}`].filter(Boolean).join(' | ');
+    }
     if (r.dateadded) {
       const parsedDate = parseFlexibleDate(r.dateadded);
       if (parsedDate) row.createdAt = parsedDate;
@@ -2090,11 +2105,12 @@ function prepareImportRows(rawRows, defaults = {}) {
 }
 
 async function executeImport(preparedRows) {
-  let added = 0, skipped = 0; const reasons = {};
+  let added = 0, updated = 0, skipped = 0; const reasons = {};
   try {
     for (let i = 0; i < preparedRows.length; i += 500) {
       const result = await api('/clients/import', 'POST', preparedRows.slice(i, i + 500));
       added += result.added; skipped += result.skipped;
+      updated += result.updated || 0;
       Object.entries(result.reasons || {}).forEach(([k, v]) => { reasons[k] = (reasons[k] || 0) + v; });
     }
   } catch (error) {
@@ -2103,7 +2119,7 @@ async function executeImport(preparedRows) {
     return;
   }
   const why = Object.entries(reasons).map(([k, v]) => `  ${v} x ${k}`).join('\n');
-  alert(`Rows read from file/paste: ${preparedRows.length}\nImported: ${added}\nSkipped: ${skipped}${why ? '\n' + why : ''}`);
+  alert(`Rows read from file/paste: ${preparedRows.length}\nImported: ${added}\nUpdated: ${updated}\nSkipped: ${skipped}${why ? '\n' + why : ''}`);
   await refresh(); renderNav(); render();
 }
 
