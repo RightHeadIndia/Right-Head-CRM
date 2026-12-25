@@ -1,7 +1,7 @@
-const STAGES = ['Screening', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview', 'Awaiting Feedback', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted', 'Position Closed'];
+const STAGES = ['Screening', 'Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Interview', 'Awaiting Feedback', 'Selected', 'Offer', 'Offer released', 'Joined', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted', 'Position Closed'];
 const SHORTLISTED_CANDIDATE_STAGES = new Set(['Shortlisted', 'Shortlisted for TI', 'Shortlisted for PI', 'Selected']);
 const isShortlistedCandidateStage = stage => SHORTLISTED_CANDIDATE_STAGES.has(stage);
-const stageLabel = stage => stage === 'Offer' ? 'Offered' : stage === 'Shortlisted' ? 'Interview shortlisted' : stage === 'Rejected' ? 'Not shortlisted' : stage;
+const stageLabel = stage => stage === 'Offer' ? 'Offered' : stage === 'Shortlisted' ? 'Interview shortlisted' : stage;
 const $ = selector => document.querySelector(selector);
 const SIDEBAR_VISIBILITY_KEY = 'righthead-sidebar-hidden';
 function initSidebarToggle() {
@@ -94,9 +94,9 @@ const HIRING_ANALYTICS_SECTIONS = {
   recruiters: '#recruiterAnalyticsMetrics',
   importhistory: '#importHistoryMetrics'
 };
-const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted', 'Position Closed', 'Duplicate CV'];
+const CV_SHARE_STAGE_OPTIONS = ['Shared with client', 'Awaiting feedback', 'Shortlisted', 'Not shortlisted', 'Rejected', 'On hold', 'Withdrawn', 'Dropped', 'Blacklisted', 'Position Closed', 'Duplicate CV'];
 const CV_SHARE_STAGE_REPORT_OPTIONS = ['Not set', ...CV_SHARE_STAGE_OPTIONS];
-const cvShareStage = share => String(share.cvStage || '').trim().toLocaleLowerCase() === 'rejected' ? 'Not shortlisted' : CV_SHARE_STAGE_OPTIONS.includes(String(share.cvStage || '').trim()) ? String(share.cvStage).trim() : 'Not set';
+const cvShareStage = share => CV_SHARE_STAGE_OPTIONS.includes(String(share.cvStage || '').trim()) ? String(share.cvStage).trim() : 'Not set';
 function readTalentViewState() {
   try { return JSON.parse(localStorage.getItem(TALENT_VIEW_STATE_KEY) || '{}'); }
   catch { return {}; }
@@ -558,7 +558,7 @@ function render() {
   else if (candidateMetric === 'In interview') visible = visible.filter(item => ['Interview', 'Awaiting Feedback'].includes(displayStage(item)));
   else if (candidateMetric === 'Joined') visible = visible.filter(item => displayStage(item) === 'Joined');
   $('#candidateRows').innerHTML = visible.map(item => {
-    const rowStage = displayStage(item) === 'Rejected' ? 'Not shortlisted' : displayStage(item);
+    const rowStage = displayStage(item);
     return `<tr data-id="${escapeHTML(item.id)}">
     <td><input type="checkbox" data-candidate-select="${escapeHTML(item.id)}" aria-label="Select ${escapeHTML(item.name)}"></td>
     <td>${item.referenceCode ? `<span class="ta-reference-code">${escapeHTML(item.referenceCode)}</span><span class="reference-code-separator"> · </span>` : ''}<span class="candidate-name">${escapeHTML(item.name)}</span>${item.email ? `<span class="candidate-email">${escapeHTML(item.email)}</span>` : ''}</td>
@@ -1213,7 +1213,7 @@ const candidateMatch = (candidate, query) => {
 };
 const td = value => `<td>${escapeHTML(value || '?')}</td>`;
 const stageSelect = candidate => {
-  const selectedStage = candidate.stage === 'Rejected' ? 'Not shortlisted' : candidate.stage;
+  const selectedStage = candidate.stage;
   return `<select class="stage-select" data-candidate-stage="${escapeHTML(candidate.id)}" aria-label="Status for ${escapeHTML(candidate.name)}">${STAGES.map(stage => `<option value="${stage}" ${stage === selectedStage ? 'selected' : ''}>${stageLabel(stage)}</option>`).join('')}</select>`;
 };
 const interviewContact = (interview, candidate) => {
@@ -1276,7 +1276,7 @@ function latestInterviewOutcome(candidate) {
   return latest ? trackerOutcomeStage(candidate, latest.entry) : trackerOutcomeStage(candidate, {});
 }
 function candidateFinalStatusLabel(stage) {
-  const labels = { Shortlisted: 'Interview Shortlisted', Rejected: 'Not shortlisted', Offer: 'Selected / Offered' };
+  const labels = { Shortlisted: 'Interview Shortlisted', Offer: 'Selected / Offered' };
   return stage ? (labels[stage] || stage) : 'In Progress';
 }
 function isUpcomingInterview(candidate, entry, today = localDateKey(new Date())) {
@@ -1295,9 +1295,9 @@ function interviewCompletionSelect(candidate, interview, index) {
 }
 function interviewCandidateStatusSelect(candidate, interview, index) {
   const value = interview.candidateStatus || candidate.interviewStatus || '';
-  const statuses = ['Shortlisted', 'Not Shortlisted', 'Shortlisted for PI', 'Shortlisted for TI', 'Rescheduled', 'On Hold', 'Candidate Withdrawn', 'Withdrawn by Client', 'Blacklisted', 'No Show', 'Awaiting Feedback', 'Offered', 'Joined', 'Position Closed'];
+  const statuses = ['Shortlisted', 'Not Shortlisted', 'Rejected', 'Shortlisted for PI', 'Shortlisted for TI', 'Rescheduled', 'On Hold', 'Candidate Withdrawn', 'Withdrawn by Client', 'Blacklisted', 'No Show', 'Awaiting Feedback', 'Offered', 'Joined', 'Position Closed'];
   const trimmed = value.trim();
-  const matches = status => status.toLocaleLowerCase() === trimmed.toLocaleLowerCase() || (status === 'Not Shortlisted' && trimmed.toLocaleLowerCase() === 'rejected');
+  const matches = status => status.toLocaleLowerCase() === trimmed.toLocaleLowerCase();
   if (trimmed && !statuses.some(matches)) statuses.push(trimmed);
   return `<select class="interview-candidate-status-select" data-interview-candidate-status="${escapeHTML(candidate.id)}" data-interview-index="${index}" aria-label="Candidate status for ${escapeHTML(candidate.name)}" title="${escapeHTML(value ? stageLabel(value) : 'Select status')}"><option value="" disabled ${!trimmed ? 'selected' : ''}>Select status</option>${statuses.map(status => `<option value="${escapeHTML(status)}" ${matches(status) ? 'selected' : ''}>${escapeHTML(status)}</option>`).join('')}</select>`;
 }
