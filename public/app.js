@@ -114,10 +114,10 @@ function filterCommunicationSummary(value) {
   }
   openClientsWithFilter({ communication: value, ...(page === 'dashboard' && dashDateRange.from && dashDateRange.from === dashDateRange.to ? { dateAdded: dashDateRange.from } : {}) });
 }
-const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v11';
-const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 130, 135, 220, 170, 190, 155, 155, 240, 220, 100, 220];
-const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 100, 82, 150, 95, 120, 110, 110, 140, 220, 70, 140];
-const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 230, 260, 340, 230, 300, 300, 250, 600, 220, 150, 600];
+const CLIENT_TABLE_WIDTH_KEY = 'righthead-crm-client-table-widths-v15';
+const CLIENT_TABLE_DEFAULT_WIDTHS = [48, 220, 200, 130, 135, 220, 170, 190, 155, 155, 240, 220, 260, 220];
+const CLIENT_TABLE_MIN_WIDTHS = [38, 120, 130, 100, 82, 150, 95, 120, 110, 110, 140, 220, 190, 220];
+const CLIENT_TABLE_MAX_WIDTHS = [90, 520, 600, 230, 260, 340, 230, 300, 300, 250, 600, 220, 400, 600];
 function clientTableWidths() {
   try {
     const saved = JSON.parse(localStorage.getItem(CLIENT_TABLE_WIDTH_KEY) || 'null');
