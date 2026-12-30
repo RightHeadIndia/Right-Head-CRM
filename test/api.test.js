@@ -812,6 +812,22 @@ test('email and credentials sharing flags are separate from phone call outcomes'
   assert.ok(!dashboard.json.emailSharedClients.some(client => client.id === created.json.id));
   assert.ok(dashboard.json.credentialsSharedClients.some(client => client.id === created.json.id));
 
+  const notReceived = await call('PUT', `/api/clients/${created.json.id}`, {
+    communicationStatus: 'not_contacted'
+  });
+  assert.equal(notReceived.status, 200);
+  assert.equal(notReceived.json.communicationStatus, 'not_contacted');
+  assert.equal(notReceived.json.emailShared, false);
+  const notReceivedList = (await call('GET', '/api/clients')).json;
+  assert.ok(!notReceivedList.find(client => client.id === created.json.id).emailShared);
+
+  const markedShared = await call('PUT', `/api/clients/${created.json.id}`, {
+    emailShared: true
+  });
+  assert.equal(markedShared.status, 200);
+  assert.equal(markedShared.json.emailShared, true);
+  assert.equal(markedShared.json.communicationStatus, 'contacted');
+
   const invalid = await call('PUT', `/api/clients/${created.json.id}`, { credentialsShared: 'yes' });
   assert.equal(invalid.status, 400);
   assert.equal((await call('PUT', `/api/clients/${created.json.id}`, { callStatus: 'email_shared' })).status, 400);
@@ -1429,6 +1445,8 @@ test('communication opt-out blocks email and callback outcomes create a reminder
   const callback = await call('PUT', '/api/clients/' + c.json.id, { callStatus: 'callback' });
   assert.equal(callback.json.callStatus, 'callback');
   assert.ok(callback.json.followUp, 'callback sets a reminder date');
+  const callbackFollowUp = new Date(callback.json.followUp);
+  assert.ok(![0, 6].includes(callbackFollowUp.getDay()), 'callback follow-up is moved off weekends');
   const tasks = (await call('GET', '/api/tasks')).json;
   assert.ok(tasks.some(t => t.clientId === c.json.id && /Call back/.test(t.title) && !t.done));
   const reply = await call('POST', '/api/clients/' + c.json.id + '/activity', { type: 'reply', note: 'Please unsubscribe me and do not contact me again.' });

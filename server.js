@@ -301,6 +301,7 @@ app.post('/api/auth/login', asyncRoute(async (req, res) => {
   setSessionCookie(req, res, id);
   res.json({ ok: true, role: recruiter ? 'recruiter' : 'admin' });
 }));
+
 app.post('/api/auth/logout', (req, res) => {
   const id = sessionId(req);
   if (id) {
@@ -598,6 +599,18 @@ const EMAIL_FOLLOW_UP_HOURS = 48;
 const LEGACY_SEQUENCE_DAYS = [1, 2, 4, 7, 10];
 const PREVIOUS_SEQUENCE_DAYS = [1, 3, 5, 7, 9];
 const SEQUENCE_DAYS = [0, 2, 4, 6, 8];
+
+function workingFollowUpDate(value) {
+  const date = value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  if (date.getDay() === 6) date.setDate(date.getDate() + 2);
+  else if (date.getDay() === 0) date.setDate(date.getDate() + 1);
+  return date;
+}
+function workingFollowUpIso(value) {
+  const date = workingFollowUpDate(value);
+  return date ? date.toISOString() : '';
+}
 const CLIENT_TEXT_LIMITS = { name: 200, company: 200, phone: 50, email: 254, website: 500, source: 500, location: 200, notes: 6000, details: 6000, followUp: 40, lastReply: 6000 };
 const COMMUNICATION_BUCKETS = [
   'not_contacted',
@@ -637,6 +650,9 @@ function emailAddresses(client) {
   return [...new Set([client.email, ...(Array.isArray(client.alternateEmails) ? client.alternateEmails : [])]
     .filter(email => typeof email === 'string' && EMAIL_PATTERN.test(email.trim()))
     .map(email => email.trim()))];
+}
+function sendableEmailAddresses(client) {
+  return emailAddresses(client).filter(email => !sameEmail(email, client.invalidEmailAddress));
 }
 function sameEmail(a, b) { return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(); }
 function cleanClientInput(value, partial = false) {
@@ -792,12 +808,26 @@ function stopClientSequences(db, clientId, reason) {
 }
 function applyClientUpdate(db, client, patch) {
   const before = clientAuditSnapshot(client);
+  const invalidEmailAddress = client.invalidEmailAddress || '';
   const fields = [
     'name', 'company', 'location', 'phone', 'email', 'alternateEmails', 'website', 'source',
     'notes', 'details', 'totalTurns', 'followUp', 'lastReply', 'dateAdded', 'optedOut', 'communicationStatus',
     'emailShared', 'credentialsShared'
   ];
   fields.forEach(field => { if (patch[field] !== undefined) client[field] = patch[field]; });
+
+  if (invalidEmailAddress && (patch.email !== undefined || patch.alternateEmails !== undefined)) {
+    const invalidAddressStillSaved = [client.email, ...(Array.isArray(client.alternateEmails) ? client.alternateEmails : [])]
+      .some(email => typeof email === 'string' && sameEmail(email, invalidEmailAddress));
+    if (!invalidAddressStillSaved) client.invalidEmailAddress = '';
+  }
+
+  if (patch.communicationStatus === 'not_contacted') {
+    client.emailShared = false;
+  } else if (patch.emailShared === true && !patch.communicationStatus &&
+      communicationStatusOf(client) === 'not_contacted') {
+    client.communicationStatus = 'contacted';
+  }
 
   if (patch.emailShared === true && !before.emailShared) {
     sendSharedEmailNotification(db, client, 'email');
@@ -839,7 +869,7 @@ function applyClientUpdate(db, client, patch) {
     client.callStatus = patch.callStatus;
     if (client.stage === 'new') client.stage = 'contacted';
     if (patch.callStatus === 'callback') {
-      const dueAt = client.followUp || new Date(Date.now() + 864e5).toISOString();
+      const dueAt = workingFollowUpIso(client.followUp || new Date(Date.now() + 864e5));
       client.followUp = dueAt;
       db.tasks.push({
         id: uid(), title: `Call back ${client.name}`, clientId: client.id, dueAt,
@@ -870,6 +900,21 @@ const emailedClientIds = new Set(
     .map(activity => activity.clientId)
 );
 for (const client of startupDb.clients) {
+  if (client.invalidEmailAddress) {
+    client.emailShared = false;
+    startupDataChanged = true;
+  }
+  if (client.followUp) {
+    const workingDate = workingFollowUpIso(client.followUp);
+    if (workingDate && workingDate !== client.followUp) {
+      client.followUp = workingDate;
+      startupDataChanged = true;
+    }
+  }
+  if (communicationStatusOf(client) === 'not_contacted' && isEmailShared(client)) {
+    client.emailShared = false;
+    startupDataChanged = true;
+  }
   if (isEmailShared(client) && (client.stage || 'new') === 'new') {
     client.stage = 'contacted';
     startupDataChanged = true;
@@ -890,6 +935,19 @@ for (const client of startupDb.clients) {
   }
 }
 for (const campaign of startupDb.campaigns) {
+  if (campaign.type === 'sequence') {
+    for (const recipient of campaign.recipients || []) {
+      for (const field of ['runAt', 'retryAt']) {
+        if (!recipient[field]) continue;
+        const workingDate = workingFollowUpIso(recipient[field]);
+        if (workingDate && workingDate !== recipient[field]) {
+          recipient[field] = workingDate;
+          startupDataChanged = true;
+        }
+      }
+    }
+    updateSequenceNextRun(campaign);
+  }
   const isLegacySequence = campaign.type === 'sequence' &&
     Array.isArray(campaign.steps) &&
     campaign.steps.length === LEGACY_SEQUENCE_DAYS.length &&
@@ -902,7 +960,7 @@ for (const campaign of startupDb.campaigns) {
         const oldRunAt = recipient.runAt && new Date(recipient.runAt).getTime();
         if (recipient.status !== 'active' || !Number.isInteger(nextStep) || nextStep < 1 || nextStep >= PREVIOUS_SEQUENCE_DAYS.length || !Number.isFinite(oldRunAt)) continue;
         const previousSentAt = oldRunAt - (LEGACY_SEQUENCE_DAYS[nextStep] - LEGACY_SEQUENCE_DAYS[nextStep - 1]) * 864e5;
-        recipient.runAt = new Date(previousSentAt + (PREVIOUS_SEQUENCE_DAYS[nextStep] - PREVIOUS_SEQUENCE_DAYS[nextStep - 1]) * 864e5).toISOString();
+        recipient.runAt = workingFollowUpIso(new Date(previousSentAt + (PREVIOUS_SEQUENCE_DAYS[nextStep] - PREVIOUS_SEQUENCE_DAYS[nextStep - 1]) * 864e5));
       }
       updateSequenceNextRun(campaign);
     }
@@ -924,7 +982,7 @@ for (const campaign of startupDb.campaigns) {
           recipient.runAt = now();
         } else if (Number.isFinite(oldRunAt)) {
           const previousSentAt = oldRunAt - (PREVIOUS_SEQUENCE_DAYS[nextStep] - PREVIOUS_SEQUENCE_DAYS[nextStep - 1]) * 864e5;
-          recipient.runAt = new Date(previousSentAt + (SEQUENCE_DAYS[nextStep] - SEQUENCE_DAYS[nextStep - 1]) * 864e5).toISOString();
+          recipient.runAt = workingFollowUpIso(new Date(previousSentAt + (SEQUENCE_DAYS[nextStep] - SEQUENCE_DAYS[nextStep - 1]) * 864e5));
         }
       }
       updateSequenceNextRun(campaign);
@@ -934,6 +992,11 @@ for (const campaign of startupDb.campaigns) {
   }
   if (campaign.status === 'sending') {
     campaign.status = 'interrupted';
+    if (campaign.recipients) {
+      campaign.recipients.forEach(recipient => {
+        if (recipient.status === 'sending') recipient.status = 'pending';
+      });
+    }
     campaign.finishedAt = now();
     startupDataChanged = true;
   }
@@ -2228,7 +2291,7 @@ app.post('/api/clients', asyncRoute(async (req, res) => {
     email: b.email || '',
     alternateEmails: b.alternateEmails || [],
     optedOut: b.optedOut || false,
-    communicationStatus: b.communicationStatus || (b.optedOut ? 'opted_out' : 'not_contacted'),
+    communicationStatus: b.communicationStatus || (b.optedOut ? 'opted_out' : b.emailShared ? 'contacted' : 'not_contacted'),
     emailShared: b.emailShared || false,
     credentialsShared: b.credentialsShared || false,
     source: b.source || '',
@@ -2243,6 +2306,7 @@ app.post('/api/clients', asyncRoute(async (req, res) => {
     createdAt,
     updatedAt: now()
   };
+  if (c.communicationStatus === 'not_contacted' && c.emailShared) c.emailShared = false;
 
   db.clients.push(c);
   log(db, c.id, 'created', 'Client record added', { changes: clientAuditChanges(null, clientAuditSnapshot(c)) });
@@ -3129,15 +3193,21 @@ function emailHtml(text) {
 
 function formatMailDeliveryProblem(email, error) {
   const detail = String(error || 'Email delivery failed');
-  const addressFailure = /(?:invalid|unknown|non.?existent|not found|no such|bad|unroutable|undeliverable).{0,40}(?:recipient|user|mailbox|email|address)|(?:recipient|user|mailbox|email|address).{0,40}(?:invalid|unknown|non.?existent|not found|no such|rejected|undeliverable)|\b5\.1\.[0-9]\b|\b550\s+5/i.test(detail);
+  const addressFailure = isMailAddressProblem(error);
   return `${email}: ${addressFailure ? 'Address problem: ' : ''}${detail}`;
+}
+
+function isMailAddressProblem(error) {
+  const detail = error?.message ? String(error.message) : String(error || '');
+  return /address not found|delivery (?:incomplete|failed)|(?:invalid|unknown|non.?existent|not found|no such|bad|routable|undeliverable).{0,40}(?:recipient|user|mailbox|email|address)|(?:recipient|user|mailbox|email|address).{0,40}(?:invalid|unknown|non.?existent|not found|no such|rejected|undeliverable)|\b5\.1\.[0-9]\b|\b550(?:\s|$)/i.test(detail);
 }
 
 function followUpDueToday(client) {
   if (!client.followUp || ['onboarded', 'rejected'].includes(client.stage) || isFinalReminderPending(client)) return false;
   const endToday = new Date();
   endToday.setHours(23, 59, 59, 999);
-  return new Date(client.followUp) <= endToday;
+  const workingDate = workingFollowUpDate(client.followUp);
+  return workingDate && workingDate <= endToday;
 }
 
 const FINAL_REMINDER_NUMBER = 4;
@@ -3158,7 +3228,7 @@ function mailStage(client) {
 }
 
 function audience(db, audienceKey) {
-  let list = db.clients.filter(c => emailAddresses(c).length && (audienceKey === 'rejected' || c.stage !== 'rejected') && !c.optedOut && c.communicationStatus !== 'opted_out' && !isFinalReminderPending(c));
+  let list = db.clients.filter(c => sendableEmailAddresses(c).length && (audienceKey === 'rejected' || c.stage !== 'rejected') && !c.optedOut && c.communicationStatus !== 'opted_out' && !isFinalReminderPending(c));
   if (audienceKey === 'all' || audienceKey === 'selected') return list;
   if (audienceKey === 'due_followups') {
     return list.filter(followUpDueToday);
@@ -3180,7 +3250,7 @@ function resolveMailTargets(db, audienceKey, options = {}) {
     if (!item || typeof item !== 'object' || typeof item.clientId !== 'string') return { error: 'Each recipient must include a valid client.' };
     const client = eligibleById.get(item.clientId);
     if (!client) continue;
-    const available = emailAddresses(client);
+    const available = sendableEmailAddresses(client);
     const email = item.email === undefined ? available[0] : typeof item.email === 'string' ? item.email.trim() : '';
     if (!email || !available.some(address => sameEmail(address, email))) return { error: `Email address is not saved for ${client.name}.` };
     const normalizedEmail = email.toLowerCase();
@@ -3263,7 +3333,10 @@ function updateSequenceNextRun(campaign) {
   const dates = (campaign.recipients || [])
     .filter(r => ['active', 'retry', 'sending', 'awaiting_outcome'].includes(r.status))
     .map(r => r.retryAt || r.runAt || campaign.nextRunAt)
-    .filter(Boolean).filter(value => Number.isFinite(new Date(value).getTime())).map(value => new Date(value).toISOString());
+    .filter(Boolean)
+    .filter(value => Number.isFinite(new Date(value).getTime()))
+    .map(value => workingFollowUpIso(value))
+    .filter(Boolean);
   campaign.nextRunAt = dates.sort()[0] || '';
 }
 function sameSequenceRecipient(a, b) {
@@ -3312,6 +3385,7 @@ app.post('/api/campaigns/:id/schedule', asyncRoute(async (req, res) => {
   if (!nextRun || Number.isNaN(nextRun.getTime())) {
     return res.status(400).json({ error: 'Choose a valid next run date and time.' });
   }
+  const normalizedNextRun = workingFollowUpDate(nextRun);
   const remaining = campaign.recipients.filter(recipient =>
     ['active', 'retry', 'awaiting_outcome'].includes(recipient.status)
   );
@@ -3322,9 +3396,9 @@ app.post('/api/campaigns/:id/schedule', asyncRoute(async (req, res) => {
   for (const recipient of remaining) {
     const dueDay = campaign.steps[recipient.nextStep]?.day ?? 0;
     recipient.retryAt = '';
-    recipient.runAt = new Date(nextRun.getTime() + (dueDay - firstStepDay) * 864e5).toISOString();
+    recipient.runAt = workingFollowUpIso(new Date(normalizedNextRun.getTime() + (dueDay - firstStepDay) * 864e5));
   }
-  campaign.nextRunAt = nextRun.toISOString();
+  campaign.nextRunAt = normalizedNextRun.toISOString();
   campaign.updatedAt = now();
   save(db);
   await flush(database);
@@ -3339,15 +3413,16 @@ app.post('/api/campaigns/:id/action', (req, res) => {
     const raw = req.body?.nextRunAt;
     const nextRun = typeof raw === 'string' ? new Date(raw) : null;
     if (!nextRun || Number.isNaN(nextRun.getTime())) return res.status(400).json({ error: 'Choose a valid next run date and time.' });
+    const normalizedNextRun = workingFollowUpDate(nextRun);
     const remaining = c.recipients.filter(r => ['active', 'retry', 'awaiting_outcome'].includes(r.status));
     if (!remaining.length) return res.status(409).json({ error: 'This sequence has no remaining email steps.' });
     const baseStepDay = Math.min(...remaining.map(r => c.steps[r.nextStep]?.day ?? 0));
     for (const recipient of remaining) {
       const dueDay = c.steps[recipient.nextStep]?.day ?? 0;
       recipient.retryAt = '';
-      recipient.runAt = new Date(nextRun.getTime() + (dueDay - baseStepDay) * 864e5).toISOString();
+      recipient.runAt = workingFollowUpIso(new Date(normalizedNextRun.getTime() + (dueDay - baseStepDay) * 864e5));
     }
-    c.nextRunAt = nextRun.toISOString();
+    c.nextRunAt = normalizedNextRun.toISOString();
   } else if (action === 'edit') {
     if (!validSequenceSteps(req.body.steps)) return res.status(400).json({ error: 'Provide five valid sequence emails.' });
     if (!['paused', 'stopped'].includes(c.status)) return res.status(409).json({ error: 'Pause the sequence before editing it.' });
@@ -3370,7 +3445,7 @@ app.post('/api/campaigns/:id/action', (req, res) => {
       if (r.status !== 'active') continue;
       const dueDay = c.steps[r.nextStep]?.day ?? 0;
       const previousDay = c.steps[r.nextStep - 1]?.day ?? 0;
-      r.runAt = new Date(startMs + (dueDay - previousDay) * 864e5).toISOString();
+      r.runAt = workingFollowUpIso(new Date(startMs + (dueDay - previousDay) * 864e5));
     }
     updateSequenceNextRun(c);
     c.finishedAt = '';
@@ -3599,6 +3674,127 @@ async function sendWithGmail({ to, subject, text, html, replyTo = '', threading 
   return { ...sendData, rfcMessageId: messageId };
 }
 
+async function getGmailAccessToken() {
+  const clientId = (process.env.GMAIL_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.GMAIL_CLIENT_SECRET || '').trim();
+  const refreshToken = (process.env.GMAIL_REFRESH_TOKEN || '').trim();
+  if (!clientId || !clientSecret || !refreshToken) return '';
+
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token'
+    }),
+    signal: AbortSignal.timeout(10000)
+  });
+  const tokenData = await tokenRes.json().catch(() => ({}));
+  return tokenRes.ok ? String(tokenData.access_token || '') : '';
+}
+
+function gmailPayloadText(payload) {
+  if (!payload) return '';
+  const parts = [];
+  if (typeof payload.body?.data === 'string') {
+    parts.push(Buffer.from(payload.body.data, 'base64').toString('utf8'));
+  }
+  for (const part of payload.parts || []) parts.push(gmailPayloadText(part));
+  return parts.join('\n');
+}
+
+const seenGmailBounceIds = new Set();
+let gmailBounceScanRunning = false;
+async function runGmailBounceScanner() {
+  if (!gmailConfigured()) return { configured: false, scanned: 0, markedInvalid: 0 };
+  if (gmailBounceScanRunning) return { configured: true, scanned: 0, markedInvalid: 0, running: true };
+  gmailBounceScanRunning = true;
+  let scanned = 0;
+  let markedInvalid = 0;
+  try {
+    const accessToken = await getGmailAccessToken();
+    if (!accessToken) return { configured: false, scanned: 0, markedInvalid: 0 };
+    const listRes = await fetch(
+      'https://gmail.googleapis.com/gmail/v1/users/me/messages?q=' +
+      encodeURIComponent('(from:mailer-daemon OR from:postmaster OR subject:"Delivery Status Notification" OR subject:"Address not found" OR subject:"Mail Delivery failed" OR "Delivery incomplete") newer_than:365d') +
+      '&maxResults=500',
+      { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15000) }
+    );
+    const listData = await listRes.json().catch(() => ({}));
+    if (!listRes.ok) return { configured: true, scanned: 0, markedInvalid: 0 };
+
+    for (const messageRef of listData.messages || []) {
+      if (seenGmailBounceIds.has(messageRef.id)) continue;
+      seenGmailBounceIds.add(messageRef.id);
+      scanned++;
+
+      const messageRes = await fetch(
+        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageRef.id)}?format=full`,
+        { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(15000) }
+      );
+      const message = await messageRes.json().catch(() => ({}));
+      if (!messageRes.ok) continue;
+
+      const subject = String(message.payload?.headers?.find(header => header.name?.toLowerCase() === 'subject')?.value || '');
+      const text = [subject, gmailPayloadText(message.payload)].join('\n');
+      if (!isMailAddressProblem(text)) continue;
+
+      const db = load();
+      let changed = false;
+      for (const client of db.clients) {
+        if (client.invalidEmailAddress) continue;
+        for (const email of emailAddresses(client)) {
+          if (text.toLowerCase().includes(email.toLowerCase())) {
+            client.invalidEmailAddress = email;
+            client.emailShared = false;
+            client.followUp = '';
+            client.communicationStatus = 'not_contacted';
+            touchUpdatedAt(client);
+            stopClientSequences(db, client.id, 'email address rejected');
+            for (const campaign of db.campaigns) {
+              if (campaign.type === 'sequence') continue;
+              for (const recipient of campaign.recipients || []) {
+                if (recipient.clientId === client.id && sameEmail(recipient.email, email) &&
+                    ['pending', 'sending', 'failed'].includes(recipient.status)) {
+                  recipient.status = 'skipped';
+                  recipient.stopReason = 'email address bounced';
+                  campaign.skipped = (Number(campaign.skipped) || 0) + 1;
+                }
+              }
+            }
+            db.activities.push({
+              id: uid(), clientId: client.id, type: 'mail',
+              note: `Email address rejected by the mail server: ${email}`,
+              deliveryStatus: 'bounced', emailAddress: email, at: now()
+            });
+            changed = true;
+            markedInvalid++;
+            break;
+          }
+        }
+      }
+      if (changed) {
+        save(db);
+        await flush(database);
+      }
+    }
+    return { configured: true, scanned, markedInvalid };
+  } catch (error) {
+    console.error('Gmail bounce scan failed:', error.message);
+    return { configured: true, scanned, markedInvalid, error: error.message };
+  } finally {
+    gmailBounceScanRunning = false;
+  }
+}
+
+app.post('/api/mail/reconcile-bounces', asyncRoute(async (req, res) => {
+  seenGmailBounceIds.clear();
+  const result = await runGmailBounceScanner();
+  res.json(result);
+}));
+
 async function sendWithResend({ to, subject, text, html, replyTo = '', threading = {}, attachments = [] }) {
   const apiKey = (process.env.RESEND_API_KEY || '').trim();
   const from = (process.env.RESEND_FROM || '').trim() || 'onboarding@resend.dev';
@@ -3816,7 +4012,7 @@ async function runSequenceScheduler() {
         const client = readRecord(database, 'clients', recipientState.clientId);
         const step = campaign.steps?.[recipientState.nextStep];
         const destination = recipientState.email || client?.email || '';
-        const addressStillSaved = client && emailAddresses(client).some(email => sameEmail(email, destination));
+        const addressStillSaved = client && sendableEmailAddresses(client).some(email => sameEmail(email, destination));
         if (recipientState.status === 'awaiting_outcome') {
           const db = load();
           const saved = db.campaigns.find(c => c.id === candidate.id);
@@ -3830,7 +4026,7 @@ async function runSequenceScheduler() {
                 : current?.optedOut || current?.communicationStatus === 'opted_out'
                 ? 'opted out'
                 : 'client or email address is no longer available';
-            } else if (!emailAddresses(current).some(email => sameEmail(email, destination))) {
+            } else if (!sendableEmailAddresses(current).some(email => sameEmail(email, destination))) {
               state.status = 'stopped';
               state.stopReason = 'client email address changed';
             } else if (['replied', 'onboarded', 'rejected'].includes(current.stage) || ['replied', 'not_interested'].includes(current.communicationStatus) || hasReplyAfter(db, current.id, current.finalReminderAt)) {
@@ -3917,16 +4113,17 @@ async function runSequenceScheduler() {
               if (c.stage === 'new') c.stage = 'contacted';
               c.communicationStatus = 'contacted';
               if (configured) c.emailShared = true;
+              if (configured) c.invalidEmailAddress = '';
               c.followUp = r.status === 'awaiting_outcome'
                 ? ''
-                : new Date(Date.now() + (saved.steps[r.nextStep].day - step.day) * 864e5).toISOString();
+                : workingFollowUpIso(new Date(Date.now() + (saved.steps[r.nextStep].day - step.day) * 864e5));
               if (r.status === 'awaiting_outcome') c.finalReminderAt = now();
               touchUpdatedAt(c);
             }
             const nextActive = saved.recipients.some(x => ['active', 'retry', 'sending', 'awaiting_outcome'].includes(x.status));
             r.runAt = r.status === 'awaiting_outcome'
-              ? new Date(Date.now() + FINAL_REPLY_WAIT_DAYS * 864e5).toISOString()
-              : new Date(Date.now() + (saved.steps[r.nextStep].day - step.day) * 864e5).toISOString();
+              ? workingFollowUpIso(new Date(Date.now() + FINAL_REPLY_WAIT_DAYS * 864e5))
+              : workingFollowUpIso(new Date(Date.now() + (saved.steps[r.nextStep].day - step.day) * 864e5));
             if (!nextActive) { saved.status = 'complete'; saved.finishedAt = now(); }
             updateSequenceNextRun(saved);
             save(db); await flush(database);
@@ -3934,6 +4131,14 @@ async function runSequenceScheduler() {
           }
         } catch (e) {
           const db = load(), saved = db.campaigns.find(x => x.id === candidate.id), r = saved?.recipients.find(x => sameSequenceRecipient(x, recipientState));
+          if (isMailAddressProblem(e)) {
+            const failedClient = db.clients.find(x => x.id === recipientState.clientId);
+            if (failedClient) {
+              failedClient.invalidEmailAddress = recipientState.email;
+              failedClient.emailShared = false;
+              touchUpdatedAt(failedClient);
+            }
+          }
           if (r && r.status === 'sending') {
             r.attempts = (r.attempts || 0) + 1;
             if (r.attempts >= 3) { r.status = 'failed'; r.runAt = ''; saved.failed = (saved.failed || 0) + 1; }
@@ -4028,7 +4233,7 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
   let c = db.clients.find(x => x.id === clientId);
 
   if (!c) return res.status(404).json({ error: 'client not found' });
-  const availableEmails = emailAddresses(c);
+  const availableEmails = sendableEmailAddresses(c);
   const email = requestedEmail === undefined ? availableEmails[0] : typeof requestedEmail === 'string' ? requestedEmail.trim() : '';
   if (!email || !availableEmails.some(address => sameEmail(address, email))) return res.status(400).json({ error: 'choose an email address saved for this client' });
   if (c.optedOut || c.communicationStatus === 'opted_out') return res.status(409).json({ error: 'this client opted out of email' });
@@ -4049,7 +4254,7 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
   db = load();
   c = db.clients.find(x => x.id === clientId);
   if (!c) return res.status(404).json({ error: 'client not found' });
-  if (!emailAddresses(c).some(address => sameEmail(address, email))) return res.status(409).json({ error: 'This email address is no longer saved for the client.' });
+  if (!sendableEmailAddresses(c).some(address => sameEmail(address, email))) return res.status(409).json({ error: 'This email address is no longer available for sending.' });
   if (c.optedOut || c.communicationStatus === 'opted_out') return res.status(409).json({ error: 'this client opted out of email' });
   const cleanSubject = subject.replace(/[\r\n]+/g, ' ').trim();
   const threadContext = mailThreadContext(db, c.id, email);
@@ -4103,8 +4308,20 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
       }
     } catch (error) {
       console.error('Single email send failed:', error.message);
+      if (isMailAddressProblem(error)) {
+        const latest = load();
+        const failedClient = latest.clients.find(x => x.id === c.id);
+        if (failedClient) {
+          failedClient.invalidEmailAddress = email;
+          failedClient.emailShared = false;
+          touchUpdatedAt(failedClient);
+          save(latest);
+          await flush(database);
+        }
+      }
       return res.status(502).json({
-        error: 'Email send failed: ' + (smtpConfigured && !useGmail ? smtpErrorMessage(error) : error.message)
+        error: 'Email send failed: ' + (smtpConfigured && !useGmail ? smtpErrorMessage(error) : error.message),
+        ...(isMailAddressProblem(error) ? { addressProblem: true, invalidEmailAddress: email } : {})
       });
     }
   }
@@ -4130,11 +4347,12 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
     if (current.stage === 'new') current.stage = 'contacted';
     current.communicationStatus = 'contacted';
     if (configured) current.emailShared = true;
+    if (configured) current.invalidEmailAddress = '';
     if (mailFields.followUpNumber === FINAL_REMINDER_NUMBER) {
       current.followUp = '';
       current.finalReminderAt = now();
     } else {
-      current.followUp = new Date(Date.now() + EMAIL_FOLLOW_UP_HOURS * 60 * 60 * 1000).toISOString();
+      current.followUp = workingFollowUpIso(new Date(Date.now() + EMAIL_FOLLOW_UP_HOURS * 60 * 60 * 1000));
     }
     touchUpdatedAt(current);
   }
@@ -4154,7 +4372,19 @@ app.post('/api/mail/send-one', asyncRoute(async (req, res) => {
   }
 }));
 
-app.post('/api/mail/send', asyncRoute(async (req, res) => {
+function setMassRecipientStatus(campaignId, clientId, email, status) {
+  updateRecords(database, ({ get, set }) => {
+    const campaign = get('campaigns', campaignId);
+    if (!campaign) return;
+    const recipient = (campaign.recipients || []).find(item =>
+      item.clientId === clientId && sameEmail(item.email, email)
+    );
+    if (recipient) recipient.status = status;
+    set('campaigns', campaign);
+  });
+}
+
+async function sendMassMail(req, res) {
   const db = load();
   const request = req.body || {};
   const {
@@ -4202,7 +4432,10 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
     }
   } else if (typeof subject !== 'string' || typeof body !== 'string' ||
       !subject.trim() || !body.trim()) {
-    return res.status(400).json({ error: 'subject and message are required' });
+    if (key === 'due_followups') {
+      return res.status(400).json({ error: 'Write a subject and message for each stage in the due follow-up reminder.' });
+    }
+    return res.status(400).json({ error: 'Add both a subject and message before sending this email campaign.' });
   } else if (subject.length > 300 || body.length > 20000) {
     return res.status(400).json({ error: 'subject or message is too long' });
   }
@@ -4266,7 +4499,11 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
   massMailInProgress = true;
 
   try {
-    const camp = {
+    const resumeCampaignId = typeof request.resumeCampaignId === 'string' ? request.resumeCampaignId : '';
+    const existingCampaign = resumeCampaignId
+      ? load().campaigns.find(item => item.id === resumeCampaignId)
+      : null;
+    const camp = existingCampaign || {
       id: uid(),
       at: now(),
       subject: cleanSubject,
@@ -4280,18 +4517,32 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
       replyToLast,
       ...(useNumberedFollowUpMessages ? { followUpNumbers: Object.keys(cleanFollowUpMessages).map(Number) } : {}),
       ...(useStageMessages ? { stageSubjects: Object.fromEntries(Object.entries(cleanStageMessages).map(([stage, message]) => [stage, message.subject])) } : {}),
+      recipients: list.map(client => ({ clientId: client.id, email: client.mailTo, status: 'pending' })),
+      resumePayload: {
+        audience: key,
+        subject: useNumberedFollowUpMessages || useStageMessages ? '' : subject,
+        body: useNumberedFollowUpMessages || useStageMessages ? '' : body,
+        replyToLast,
+        ...(useNumberedFollowUpMessages ? { followUpMessages } : {}),
+        ...(useStageMessages ? { stageMessages } : {})
+      },
       status: list.length ? 'sending' : 'complete',
       finishedAt: list.length ? '' : now()
     };
 
     const initial = load();
-    initial.campaigns.push(camp);
+    if (!existingCampaign) {
+      initial.campaigns.push(camp);
+    } else {
+      camp.status = 'sending';
+      camp.finishedAt = '';
+    }
     save(initial);
 
-    let sent = 0;
-    let failed = 0;
-    let skipped = 0;
-    const errors = [];
+    let sent = Number(camp.sent) || 0;
+    let failed = Number(camp.failed) || 0;
+    let skipped = Number(camp.skipped) || 0;
+    const errors = Array.isArray(camp.errors) ? camp.errors.slice() : [];
     const results = [];
 
     for (const c of list) {
@@ -4300,6 +4551,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
         : null;
       if (useNumberedFollowUpMessages && !releaseThreadLock) {
         skipped++;
+        setMassRecipientStatus(camp.id, c.id, c.mailTo, 'skipped');
         results.push({ clientId: c.id, email: c.mailTo, status: 'skipped', reason: 'thread locked' });
         updateRecords(database, ({ get, set }) => {
           const running = get('campaigns', camp.id);
@@ -4307,7 +4559,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
           running.sent = sent;
           running.failed = failed;
           running.skipped = skipped;
-          if (sent + failed + skipped >= list.length) {
+          if (sent + failed + skipped >= camp.total) {
             running.status = 'complete';
             running.finishedAt = now();
           }
@@ -4328,12 +4580,13 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
       const stageEligible = key === 'rejected'
         ? recipient?.stage === 'rejected'
         : recipient?.stage !== 'rejected' && (key === 'all' || key === 'selected' || recipient?.stage === key || (key === 'due_followups' && followUpDueToday(recipient) && (!useStageMessages || cleanStageMessages[mailStage(recipient)])));
-      const eligible = recipient && emailAddresses(recipient).some(email => sameEmail(email, c.mailTo)) && !recipient.optedOut && recipient.communicationStatus !== 'opted_out' && !isFinalReminderPending(recipient) &&
+      const eligible = recipient && sendableEmailAddresses(recipient).some(email => sameEmail(email, c.mailTo)) && !recipient.optedOut && recipient.communicationStatus !== 'opted_out' && !isFinalReminderPending(recipient) &&
         stageEligible &&
         (!useNumberedFollowUpMessages || numberedMessage);
 
       if (!eligible) {
         skipped++;
+        setMassRecipientStatus(camp.id, c.id, c.mailTo, 'skipped');
         results.push({ clientId: c.id, email: c.mailTo, status: 'skipped', reason: 'client or email not eligible' });
 
         updateRecords(database, ({ get, set }) => {
@@ -4344,7 +4597,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
           running.failed = failed;
           running.skipped = skipped;
 
-          if (sent + failed + skipped >= list.length) {
+          if (sent + failed + skipped >= camp.total) {
             running.status = 'complete';
             running.finishedAt = now();
           }
@@ -4358,6 +4611,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
       let delivered = false;
       let mailFields = null;
       let personalizedBody = '';
+      setMassRecipientStatus(camp.id, c.id, c.mailTo, 'sending');
       const isFollowUp = replyToLast && threadContext.hasHistory;
       const threading = makeMailThreading(threadContext, createMailMessageId(), isFollowUp);
       const message = useNumberedFollowUpMessages
@@ -4423,11 +4677,24 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
         }
 
         sent++;
+        setMassRecipientStatus(camp.id, c.id, c.mailTo, 'sent');
         delivered = true;
       } catch (e) {
         failed++;
+        setMassRecipientStatus(camp.id, c.id, c.mailTo, 'failed');
         console.error(`Mass mail send failed for ${c.mailTo}:`, e.message);
-        errors.push(formatMailDeliveryProblem(c.mailTo, transporter ? smtpErrorMessage(e) : e.message));
+        const deliveryProblem = transporter ? smtpErrorMessage(e) : e.message;
+        if (isMailAddressProblem(deliveryProblem)) {
+          updateRecords(database, ({ get, set }) => {
+            const failedRecipient = get('clients', c.id);
+            if (!failedRecipient) return;
+            failedRecipient.invalidEmailAddress = c.mailTo;
+            failedRecipient.emailShared = false;
+            failedRecipient.updatedAt = now();
+            set('clients', failedRecipient);
+          });
+        }
+        errors.push(formatMailDeliveryProblem(c.mailTo, deliveryProblem));
       }
 
       results.push({ clientId: c.id, email: c.mailTo, status: delivered ? 'sent' : 'failed', reason: delivered ? '' : 'send failed' });
@@ -4441,7 +4708,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
           running.skipped = skipped;
           running.errors = errors.slice(0, 20);
 
-          if (sent + failed + skipped >= list.length) {
+          if (sent + failed + skipped >= camp.total) {
             running.status = 'complete';
             running.finishedAt = now();
           }
@@ -4471,6 +4738,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
           }
           latestRecipient.communicationStatus = 'contacted';
           if (!simulate) latestRecipient.emailShared = true;
+          if (!simulate) latestRecipient.invalidEmailAddress = '';
 
           if (latestRecipient.stage === 'rejected') {
             latestRecipient.followUp = '';
@@ -4478,7 +4746,7 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
             latestRecipient.followUp = '';
             latestRecipient.finalReminderAt = at;
           } else {
-            latestRecipient.followUp = new Date(Date.now() + EMAIL_FOLLOW_UP_HOURS * 60 * 60 * 1000).toISOString();
+            latestRecipient.followUp = workingFollowUpIso(new Date(Date.now() + EMAIL_FOLLOW_UP_HOURS * 60 * 60 * 1000));
           }
           latestRecipient.updatedAt = at;
           set('clients', latestRecipient);
@@ -4495,6 +4763,90 @@ app.post('/api/mail/send', asyncRoute(async (req, res) => {
   } finally {
     massMailInProgress = false;
   }
+}
+
+app.post('/api/mail/send', asyncRoute(sendMassMail));
+
+app.post('/api/campaigns/:id/resume-mass', asyncRoute(async (req, res) => {
+  if (massMailInProgress) {
+    return res.status(409).json({ error: 'A mass-mail campaign is already running.' });
+  }
+  const db = load();
+  const campaign = db.campaigns.find(item => item.id === req.params.id);
+  if (!campaign || campaign.type === 'sequence') return res.status(404).json({ error: 'mass-mail campaign not found' });
+  if (!['sending', 'interrupted', 'failed', 'stopped', 'resumed', 'paused'].includes(campaign.status)) {
+    return res.status(409).json({ error: 'This campaign is complete or cannot be resumed.' });
+  }
+
+  let recipients = (campaign.recipients || [])
+    .filter(recipient => ['pending', 'sending', 'failed'].includes(recipient.status))
+    .map(recipient => ({ clientId: recipient.clientId, email: recipient.email }))
+    .filter(recipient => recipient.clientId && recipient.email);
+
+  const campaignActivities = db.activities.filter(activity =>
+    activity.type === 'mail' && activity.campaignId === campaign.id
+  );
+
+  if (!recipients.length) {
+    const sentIds = new Set(
+      campaignActivities
+        .map(activity => `${activity.clientId}\n${String(activity.emailAddress || '').toLowerCase()}`)
+    );
+    const fallbackRecipients = campaign.resumePayload?.recipients ||
+      (campaign.audience === 'selected'
+        ? campaignActivities.map(activity => ({ clientId: activity.clientId, email: activity.emailAddress || '' }))
+        : []);
+    const resolved = campaign.audience === 'selected'
+      ? resolveMailTargets(db, 'selected', { recipients: fallbackRecipients })
+      : resolveMailTargets(db, campaign.audience || 'all', {});
+    recipients = (resolved.targets || [])
+      .map(({ client, email }) => ({ clientId: client.id, email }))
+      .filter(recipient => !sentIds.has(`${recipient.clientId}\n${recipient.email.toLowerCase()}`));
+  }
+
+  if (!recipients.length) {
+    campaign.status = 'complete';
+    campaign.finishedAt = now();
+    save(db);
+    await flush(database);
+    return res.json({ ok: true, total: 0, sent: 0, failed: 0, skipped: 0, status: 'complete' });
+  }
+
+  campaign.status = 'resumed';
+  campaign.finishedAt = now();
+  save(db);
+  await flush(database);
+
+  let resumePayload = { ...(campaign.resumePayload || {}) };
+  if (!campaign.resumePayload && Array.isArray(campaign.followUpNumbers) && campaign.followUpNumbers.length) {
+    const fallbackBodies = {
+      1: 'Hi {{name}},\n\nI wanted to follow up on my previous email. Would you be available to connect?\n\nRegards,\nRight Head',
+      2: 'Hi {{name}},\n\nI wanted to check whether you had a chance to review my previous email. Please let me know if you have any questions.\n\nRegards,\nRight Head',
+      3: 'Hi {{name}},\n\nWould a brief conversation be useful? I would be happy to work around your schedule.\n\nRegards,\nRight Head',
+      4: 'Hi {{name}},\n\nI will close the loop for now. If this is relevant in the future, feel free to reply and I will reconnect.\n\nRegards,\nRight Head'
+    };
+    const followUpMessages = {};
+    for (const number of campaign.followUpNumbers) {
+      const savedActivity = campaignActivities
+        .filter(activity => Number(activity.followUpNumber) === Number(number) && String(activity.emailBody || '').trim())
+        .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))[0];
+      followUpMessages[number] = { body: savedActivity?.emailBody || fallbackBodies[number] };
+    }
+    resumePayload = {
+      audience: campaign.audience || 'due_followups',
+      replyToLast: true,
+      followUpMessages
+    };
+  }
+
+  await sendMassMail({
+    body: {
+      ...resumePayload,
+      audience: campaign.audience || 'all',
+      recipients,
+      resumeCampaignId: campaign.id
+    }
+  }, res);
 }));
 
 // ---------- CRM tools and configurable AI features ----------
@@ -4521,7 +4873,7 @@ app.use((error, req, res, next) => {
   if (req.path.startsWith('/api/')) {
     return res.status(status).json({
       error: status === 500
-        ? 'The request could not be completed.'
+        ? `The request could not be completed: ${error.message || 'unknown server error'}`
         : error.message
     });
   }
@@ -4538,10 +4890,14 @@ const server = app.listen(PORT, () => {
 });
 const sequenceScheduler = setInterval(runSequenceScheduler, 60 * 1000);
 sequenceScheduler.unref();
+const gmailBounceScheduler = setInterval(runGmailBounceScanner, 5 * 60 * 1000);
+gmailBounceScheduler.unref();
 setTimeout(runSequenceScheduler, 1500).unref();
+setTimeout(runGmailBounceScanner, 3000).unref();
 
 function shutdown() {
   clearInterval(sequenceScheduler);
+  clearInterval(gmailBounceScheduler);
   server.close(async () => {
     try {
       if (usingPostgres) await closeDatabase(database);

@@ -26,7 +26,17 @@ const api = async (url, method = 'GET', body) => {
   const r = await fetch('/api' + url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
   if (r.status === 401) { location.replace('/login.html?product=crm&next=%2Findex.html'); throw new Error('Please sign in again.'); }
   let data;
-  try { data = await r.json(); } catch (_) { data = { error: 'The server returned an unreadable response.' }; }
+  let rawText = '';
+  try {
+    rawText = await r.text();
+    data = rawText ? JSON.parse(rawText) : {};
+  } catch (_) {
+    data = {
+      error: rawText
+        ? `The server returned an unreadable response (HTTP ${r.status}): ${rawText.slice(0, 300)}`
+        : `The server returned an unreadable or empty response (HTTP ${r.status}).`
+    };
+  }
   if (!r.ok) {
     const error = new Error(data.error || 'The request could not be completed.');
     error.name = 'ApiError'; error.status = r.status;
@@ -665,7 +675,7 @@ function renderList() {
   ${rows.map(c => `<tr class="row-${Object.hasOwn(STAGES, c.stage) ? c.stage : 'new'}">
     <td class="client-select-cell"><input class="client-row-select" type="checkbox" value="${esc(c.id)}" aria-label="Select ${esc(c.name)}" ${selectedClientIds.has(c.id) ? 'checked' : ''} onchange="toggleClientSelection('${c.id}',this.checked)"></td>
     <td><b>${esc(c.name)}</b><br><small style="color:var(--muted)">${esc(c.company)}${c.location ? ' · ' + esc(c.location) : ''}</small></td>
-    <td>${c.phone ? `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a><br>` : ''}<small>${esc(c.email)}${c.alternateEmails?.length ? ` (+${c.alternateEmails.length} additional)` : ''}</small></td>
+    <td>${c.phone ? `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a><br>` : ''}<small${c.invalidEmailAddress && sameEmail(c.invalidEmailAddress, c.email) ? ' style="display:inline-block;color:#b42318;background:#fff1f0;border:1px solid #f2a7a1;border-radius:4px;padding:2px 5px" title="Email address delivery failed"' : ''}>${esc(c.email)}${c.alternateEmails?.length ? ` (+${c.alternateEmails.length} additional)` : ''}</small></td>
     <td>${displayClientDateAdded(c)}</td>
     <td><select class="client-stage-select b-${Object.hasOwn(STAGES, c.stage) ? c.stage : 'new'}" aria-label="Stage for ${esc(c.name)}" onchange="quick('${c.id}',{stage:this.value})">${Object.entries(STAGES).map(([key, label]) => `<option value="${key}" ${(c.stage || 'new') === key ? 'selected' : ''}>${label}</option>`).join('')}</select></td>
     <td><select class="client-comm-select" aria-label="Communication status for ${esc(c.name)}" onchange="quick('${c.id}',{communicationStatus:this.value})">${communicationSelectOptions(clientCommunicationStatus(c))}</select></td>
@@ -683,7 +693,7 @@ function renderList() {
       ${c.source && /linkedin\.com/i.test(c.source) ? `<a class="btn small icon-action client-action-linkedin" href="${esc(c.source)}" target="_blank" rel="noopener" onclick="logTouch('${c.id}','linkedin','LinkedIn profile opened')" title="LinkedIn" aria-label="LinkedIn">${CLIENT_ACTION_ICONS.linkedin}</a>` : ''}
       ${c.phone ? `<a class="btn small icon-action client-action-whatsapp" href="https://wa.me/${esc(c.phone.replace(/\D/g, ''))}" target="_blank" onclick="logTouch('${c.id}','whatsapp','WhatsApp opened')" title="WhatsApp" aria-label="WhatsApp">${CLIENT_ACTION_ICONS.whatsapp}</a>` : ''}
       ${c.phone ? `<a class="btn small icon-action client-action-call" href="tel:${esc(c.phone)}" onclick="logCall('${c.id}', event)" title="Call" aria-label="Call">${CLIENT_ACTION_ICONS.call}</a>` : ''}
-      ${clientEmailAddresses(c).length && !c.optedOut ? `<button class="btn small icon-action client-action-email" onclick="openSendMailModal('${c.id}')" title="Send email" aria-label="Send email">${CLIENT_ACTION_ICONS.email}</button>` : ''}
+      ${clientSendableEmailAddresses(c).length && !c.optedOut ? `<button class="btn small icon-action client-action-email" onclick="openSendMailModal('${c.id}')" title="Send email" aria-label="Send email">${CLIENT_ACTION_ICONS.email}</button>` : ''}
       <button class="btn small icon-action danger client-action-delete" onclick="delClient('${c.id}')" title="Delete client" aria-label="Delete client">${CLIENT_ACTION_ICONS.delete}</button>
     </div></td>
   </tr>`).join('') || '<tr><td colspan="14" class="empty">No clients in this view.</td></tr>'}</tbody></table></div>${total > rows.length ? `<div class="actions" style="justify-content:center"><button class="btn" onclick="listLimit+=200;renderList()">Show more (${total - rows.length} not shown)</button></div>` : ''}`;
@@ -989,8 +999,9 @@ async function openClient(id) {
     <div><label>Company</label><input id="f_company" value="${esc(c.company)}"></div>
     <div><label>Date added *</label><input id="f_dateAdded" type="date" required value="${toDateInput(c.dateAdded || c.createdAt)}"></div>
     <div><label>Phone</label><input id="f_phone" value="${esc(c.phone)}"></div>
-    <div><label>Primary email</label><div style="display:flex;gap:6px"><input id="f_email" value="${esc(c.email)}" style="flex:1">${id && clientEmailAddresses(c).length && !c.optedOut ? `<button type="button" class="btn small primary" onclick="openSendMailModal('${id}')" title="Send email to this client" style="white-space:nowrap">&#9993; Send Mail</button>` : ''}</div></div>
+    <div><label>Primary email</label><div style="display:flex;gap:6px"><input id="f_email" value="${esc(c.email)}" style="flex:1;border-color:${c.invalidEmailAddress && sameEmail(c.invalidEmailAddress, c.email) ? '#d92d20' : ''};background:${c.invalidEmailAddress && sameEmail(c.invalidEmailAddress, c.email) ? '#fff1f0' : ''}" title="${c.invalidEmailAddress && sameEmail(c.invalidEmailAddress, c.email) ? 'Email address not found or rejected' : ''}">${id && clientSendableEmailAddresses(c).length && !c.optedOut ? `<button type="button" class="btn small primary" onclick="openSendMailModal('${id}')" title="Send email to this client" style="white-space:nowrap">&#9993; Send Mail</button>` : ''}</div></div>
     <div class="full"><label>Additional email addresses (one per line)</label><textarea id="f_alternateEmails" placeholder="accounts@example.com&#10;owner@example.com">${esc((c.alternateEmails || []).join('\n'))}</textarea></div>
+    ${c.invalidEmailAddress ? `<div class="full" style="color:#b42318;background:#fff1f0;border:1px solid #f2a7a1;border-radius:6px;padding:8px 10px"><b>Invalid email - do not send:</b> ${esc(c.invalidEmailAddress)}. Replace or remove this address before emailing again.</div>` : ''}
     <div><label>Location</label><input id="f_location" value="${esc(c.location || '')}"></div>
     <div><label>Website ${clientWebsiteUrl(c.website) ? `<a href="${esc(clientWebsiteUrl(c.website))}" target="_blank" rel="noopener" style="font-size:11px;margin-left:6px">&#x2197; Open</a>` : ''}</label><input id="f_website" type="url" placeholder="https://example.com" value="${esc(c.website || '')}"></div>
     <div><label>Source / Link ${c.source && /^https?:\/\//i.test(c.source) ? `<a href="${esc(c.source)}" target="_blank" rel="noopener" style="font-size:11px;margin-left:6px">&#x2197; Open</a>` : ''}</label><input id="f_source" value="${esc(c.source || '')}"></div>
@@ -1005,7 +1016,7 @@ async function openClient(id) {
     <div class="full"><label style="display:flex;gap:8px;align-items:center"><input id="f_optedOut" type="checkbox" style="width:auto" ${c.optedOut ? 'checked' : ''}> Do not email this lead (opted out)</label></div>
   </div>
   <div class="actions">
-    ${id && clientEmailAddresses(c).length && !c.optedOut ? `<button type="button" class="btn" onclick="openSendMailModal('${id}')">&#9993; Send email</button>` : ''}
+    ${id && clientSendableEmailAddresses(c).length && !c.optedOut ? `<button type="button" class="btn" onclick="openSendMailModal('${id}')">&#9993; Send email</button>` : ''}
     ${id && c.phone && settings.whatsapp?.accessToken && c.communicationStatus !== 'not_interested' ? `<button type="button" class="btn" onclick="sendWhatsApp('${id}')">WhatsApp Business</button>` : ''}
     ${id ? `<button class="btn danger" onclick="delClient('${id}')">Delete client</button>` : ''}
     <button class="btn" onclick="closeModal()">Close</button>
@@ -1135,8 +1146,31 @@ const clientEmailAddresses = c => {
       return true;
     });
 };
+const sameEmail = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+const clientSendableEmailAddresses = c => clientEmailAddresses(c).filter(email => !sameEmail(email, c.invalidEmailAddress));
 const mailAddressKey = (id, email) => `${id}\n${email.toLowerCase()}`;
-const canMailClient = c => clientEmailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && c.communicationStatus !== 'opted_out' && !awaitingFinalReminderOutcome(c);
+const canMailClient = c => clientSendableEmailAddresses(c).length && c.stage !== 'rejected' && !c.optedOut && c.communicationStatus !== 'opted_out' && !awaitingFinalReminderOutcome(c);
+
+async function reconcileGmailBounces() {
+  try {
+    const result = await api('/mail/reconcile-bounces', 'POST', {});
+    if (!result.configured) {
+      toast('Gmail bounce checking is not configured. Add Gmail OAuth credentials in Render settings.');
+      return;
+    }
+    if (result.error) {
+      toast(`Bounce check failed: ${result.error}`);
+      return;
+    }
+    await refresh();
+    await renderMail();
+    toast(result.markedInvalid
+      ? `Bounce check complete: ${result.markedInvalid} address(es) marked invalid and skipped.`
+      : `Bounce check complete: ${result.scanned} bounce message(s) checked; no new invalid address(es) found.`);
+  } catch (error) {
+    toast(error.message);
+  }
+}
 
 async function renderMail() {
   const [camps, templates, nextSettings] = await Promise.all([
@@ -1150,7 +1184,7 @@ async function renderMail() {
   try { mailStatus = await api('/mail/status'); } catch { /* allow this page to render before the server restart */ }
   $('#view').innerHTML = `
   <div class="note">${mailStatus.configured
-    ? `Connected sender: <b>${esc(mailStatus.from || 'Configured sender')}</b> via ${esc(mailStatus.method || 'email provider')}. Mass Mailing and selected-client email use this same connection. <button class="btn small" onclick="go('settings')">Email settings</button>`
+    ? `Connected sender: <b>${esc(mailStatus.from || 'Configured sender')}</b> via ${esc(mailStatus.method || 'email provider')}. Mass Mailing and selected-client email use this same connection. <button class="btn small" onclick="go('settings')">Email settings</button> <button class="btn small" onclick="reconcileGmailBounces()">Check Gmail bounced addresses</button>`
     : `Email sending is not configured. Connect a provider in Settings before sending. <button class="btn small" onclick="go('settings')">Set up email</button>`}</div>
   <div class="grid cols">
     <div class="panel"><h3>New campaign</h3>
@@ -1201,7 +1235,9 @@ async function renderMail() {
     </div>
     <div class="panel"><h3>Campaign history</h3>
       ${camps.map(m => `<div class="item"><b>${esc(m.subject)}</b><small>${fmt(m.at)} · audience: ${esc(m.audience)} · ${m.type === 'sequence' ? `${m.sent || 0} email(s), ${m.total} leads · ${m.recipients?.filter(r => r.status === 'awaiting_outcome').length || 0} awaiting final response · ` : `${m.sent}/${m.total} sent · `}${m.simulated ? 'simulation mode · ' : ''}Status: ${esc(m.status)}${m.nextRunAt ? ` · next run ${fmt(m.nextRunAt)}` : ''}${m.failed ? ` · ${m.failed} failed` : ''}${m.errors?.filter(error => String(error).includes('Address problem:')).length ? ` · <b style="color:#dc2626">${m.errors.filter(error => String(error).includes('Address problem:')).length} address problem(s)</b>` : ''}${m.skipped ? ` · ${m.skipped} skipped` : ''}${m.recipients?.filter(r => r.status === 'review').length ? ` · ${m.recipients.filter(r => r.status === 'review').length} uncertain delivery(ies)` : ''}</small>
-        ${m.type === 'sequence' ? `<div class="actions"><button class="btn small" onclick="sequenceAction('${m.id}','${m.status === 'active' ? 'pause' : m.status === 'paused' ? (m.startedAt ? 'resume' : 'start') : ''}')" ${['active','paused'].includes(m.status) ? '' : 'disabled'}>${m.status === 'active' ? 'Pause' : m.status === 'paused' ? (m.startedAt ? 'Resume' : 'Start') : 'Start'}</button><button class="btn small" onclick="rescheduleSequence('${m.id}')" ${['active','paused','interrupted'].includes(m.status) ? '' : 'disabled'}>Schedule</button><button class="btn small" onclick="editSequence('${m.id}')" ${['paused','stopped'].includes(m.status) ? '' : 'disabled'}>Edit</button><button class="btn small danger" onclick="sequenceAction('${m.id}','stop')" ${['active','paused'].includes(m.status) ? '' : 'disabled'}>Stop</button></div>` : ''}
+        ${m.type === 'sequence'
+          ? `<div class="actions"><button class="btn small" onclick="sequenceAction('${m.id}','${m.status === 'active' ? 'pause' : m.status === 'paused' ? (m.startedAt ? 'resume' : 'start') : ''}')" ${['active','paused'].includes(m.status) ? '' : 'disabled'}>${m.status === 'active' ? 'Pause' : m.status === 'paused' ? (m.startedAt ? 'Resume' : 'Start') : 'Start'}</button><button class="btn small" onclick="rescheduleSequence('${m.id}')" ${['active','paused','interrupted'].includes(m.status) ? '' : 'disabled'}>Schedule</button><button class="btn small" onclick="editSequence('${m.id}')" ${['paused','stopped'].includes(m.status) ? '' : 'disabled'}>Edit</button><button class="btn small danger" onclick="sequenceAction('${m.id}','stop')" ${['active','paused'].includes(m.status) ? '' : 'disabled'}>Stop</button></div>`
+          : ['sending','interrupted','failed','stopped','resumed','paused'].includes(m.status) && m.sent < m.total ? `<div class="actions"><button class="btn small primary" onclick="resumeMassCampaign('${m.id}')">Resume unsent emails</button></div>` : ''}
         ${m.errors && m.errors.length ? `<details><summary>${m.errors.filter(error => String(error).includes('Address problem:')).length ? `${m.errors.filter(error => String(error).includes('Address problem:')).length} address problem(s) · ` : ''}${m.errors.length} send error(s)</summary>${m.errors.map(e => `<div class="empty"${String(e).includes('Address problem:') ? ' style="border-left:3px solid #dc2626;padding-left:10px;color:#b91c1c"' : ''}>${esc(e)}</div>`).join('')}</details>` : ''}</div>`).join('') || '<div class="empty">No campaigns yet.</div>'}
     </div>
   </div>`;
@@ -1223,7 +1259,7 @@ function renderMailSelection() {
   const selectedCount = getSelectedMailRecipients().length;
   $('#m_client_summary').textContent = `${selectedCount} address(es) selected · showing ${visible.length} of ${matches.length} eligible clients`;
   choices.innerHTML = visible.map(c => {
-    const addresses = clientEmailAddresses(c);
+    const addresses = clientSendableEmailAddresses(c);
     return `<div class="mail-client-option">
       <b>${esc(c.name || c.company || addresses[0])}</b><small>${esc(c.company || '')}${c.company ? ' · ' : ''}${esc(STAGES[c.stage] || c.stage || 'New')}</small>
       <div class="mail-client-addresses">${addresses.map((email, index) => `<label class="mail-address-option">
@@ -1339,6 +1375,17 @@ function loadNumberedFollowupTemplate(number, templateId) {
   bodyInput.value = template.body;
   numberedFollowUpDrafts[number] = template.body;
 }
+async function resumeMassCampaign(id) {
+  if (!confirm('Resume this campaign and send only the unsent or failed addresses? Already sent addresses will be skipped.')) return;
+  try {
+    const result = await api(`/campaigns/${encodeURIComponent(id)}/resume-mass`, 'POST', {});
+    toast(`Campaign resumed: ${result.sent || 0} sent, ${result.failed || 0} failed, ${result.skipped || 0} skipped`);
+    await refresh();
+    await renderMail();
+  } catch (error) {
+    toast(error.message);
+  }
+}
 function renderStageMailEditors(byStage) {
   const box = $('#m_stage_composers');
   if (!box) return;
@@ -1348,7 +1395,11 @@ function renderStageMailEditors(byStage) {
     return;
   }
   box.innerHTML = `<div class="note">Write a separate reminder for each stage with clients due. Each client will receive the message for their stage when the campaign is sent.</div>${stages.map(stage => {
-    const draft = stageMailDrafts[stage] || {};
+    const draft = stageMailDrafts[stage] || {
+      subject: `Following up, {{name}}`,
+      body: `Hi {{name}},\n\nI wanted to follow up on our previous conversation. Please let me know if you are available to connect.\n\nRegards,\nRight Head`
+    };
+    stageMailDrafts[stage] = draft;
     return `<section class="panel" style="margin-top:12px">
       <h3>${esc(STAGES[stage])} · ${byStage[stage]} client(s)</h3>
       <label>Subject</label><input id="m_stage_sub_${stage}" value="${esc(draft.subject || '')}" placeholder="Subject for ${esc(STAGES[stage])}" oninput="updateStageMailDraft('${stage}')">
@@ -1375,7 +1426,7 @@ function selectMatchingMailClients() {
   const requested = Number($('#m_bulk_select_count')?.value);
   if (!Number.isInteger(requested) || requested < 1) return toast('Enter a number of clients to select');
   mailSelectionMatches().slice(0, requested).forEach(c => {
-    const primary = clientEmailAddresses(c)[0];
+    const primary = clientSendableEmailAddresses(c)[0];
     if (primary) selectedMailAddresses.add(mailAddressKey(c.id, primary));
   });
   renderMailSelection();
@@ -1384,7 +1435,7 @@ function selectMatchingMailClients() {
 }
 function selectVisibleMailClients() {
   mailSelectionMatches().slice(0, mailChoiceLimit).forEach(c => {
-    const primary = clientEmailAddresses(c)[0];
+    const primary = clientSendableEmailAddresses(c)[0];
     if (primary) selectedMailAddresses.add(mailAddressKey(c.id, primary));
   });
   renderMailSelection();
@@ -1401,7 +1452,7 @@ function getSelectedMailRecipients() {
   const selected = [], seenEmails = new Set();
   const dueAudience = $('#m_aud')?.value === 'due_followups';
   clients.filter(canMailClient).filter(c => !dueAudience || ['today', 'overdue'].includes(followUpBucket(c))).forEach(c => {
-    clientEmailAddresses(c).forEach(email => {
+    clientSendableEmailAddresses(c).forEach(email => {
       if (!selectedMailAddresses.has(mailAddressKey(c.id, email)) || seenEmails.has(email.toLowerCase())) return;
       seenEmails.add(email.toLowerCase());
       selected.push({ clientId: c.id, email });
@@ -1599,7 +1650,7 @@ async function openBulkSendMailModal() {
   for (const id of ids) {
     const c = clients.find(x => x.id === id);
     if (!c) continue;
-    const addresses = clientEmailAddresses(c);
+    const addresses = clientSendableEmailAddresses(c);
     if (!addresses.length) { missingEmail++; continue; }
     recipients.push({ clientId: c.id, name: c.name, email: addresses[0], company: c.company });
   }
@@ -2206,7 +2257,7 @@ async function openSendMailModal(clientId, preferredEmail) {
   const c = clients.find(x => x.id === clientId);
   if (!c) return toast('Client not found');
   singleMailThread = null;
-  const addresses = clientEmailAddresses(c);
+  const addresses = clientSendableEmailAddresses(c);
   if (!addresses.length) return toast('This client has no email address');
   const defaultEmail = addresses.find(email => email.toLowerCase() === String(preferredEmail || '').toLowerCase()) ||
     addresses.find(email => email.toLowerCase() === String(c.email || '').toLowerCase()) || addresses[0];
@@ -2342,7 +2393,11 @@ async function sendSingleMail(clientId) {
     if (page === 'dashboard') renderDashboard();
   } catch (err) {
     const msg = err.message || 'Unknown error';
-    if (msg.includes('Sandbox') || msg.includes('resend.com/domains') || msg.includes('only send testing emails')) {
+    if (err.data?.addressProblem) {
+      await refresh();
+      await openClient(clientId);
+      toast(`Email address not found or rejected: ${err.data.invalidEmailAddress || email}`);
+    } else if (msg.includes('Sandbox') || msg.includes('resend.com/domains') || msg.includes('only send testing emails')) {
       alert(msg);
     } else {
       toast('Error: ' + msg);
